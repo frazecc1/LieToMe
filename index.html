@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lie Game</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#1b1f3b;--card:#262b52;--ink:#f3f1ea;--mut:#9aa0c9;--y:#ffd23f;--r:#ef476f;--g:#2ec4b6}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 "Bricolage Grotesque",system-ui,sans-serif;padding:16px;max-width:560px;margin:auto}
+h1{font-size:2.4rem;font-weight:800;margin:.2em 0}h2{margin:.2em 0}
+.card{background:var(--card);border-radius:14px;padding:14px;margin:12px 0}
+button,input{font:inherit;border-radius:10px;border:2px solid transparent;padding:10px 14px}
+input{background:#12152b;color:var(--ink);border-color:#3a4075;width:100%;margin:4px 0}
+input[type=checkbox]{width:auto;margin-right:8px}
+button{background:var(--y);color:#1b1f3b;font-weight:700;cursor:pointer;margin:4px 4px 4px 0}
+button.s{background:transparent;color:var(--ink);border-color:#3a4075}
+button.r{background:var(--r);color:#fff}button.g{background:var(--g)}
+button.on{outline:3px solid #fff}button:disabled{opacity:.4}
+.code{font-size:2.6rem;font-weight:800;letter-spacing:.25em;color:var(--y)}
+.phrase{font-size:1.5rem;font-weight:700;line-height:1.3;margin:10px 0}
+.timer{font-size:3rem;font-weight:800;color:var(--y)}
+.mut{color:var(--mut)}.row{display:flex;justify-content:space-between;gap:8px;padding:5px 0}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#555;margin-right:8px}.dot.on{background:var(--g)}
+.b{color:var(--r)}.v{color:var(--g)}.err{color:var(--r);min-height:1.4em}
+.set{display:flex;gap:8px;align-items:center}.set input{width:80px}
+.warn{background:var(--r);color:#fff;padding:10px;border-radius:10px;font-weight:700;margin:8px 0}
+#toast{position:fixed;left:12px;right:12px;bottom:12px;max-width:536px;margin:auto;background:var(--r);color:#fff;padding:12px;border-radius:12px;font-weight:700;display:none;z-index:9}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="toast"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="config.js"></script>
+<script src="phrases.js"></script>
+<script>
+/* config.js deve contenere:  const SUPABASE_URL='https://xxx.supabase.co'; const SUPABASE_KEY='anon-public-key'; */
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const $ = s => document.querySelector(s), app = $('#app');
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const shuffle = a => a.map(x => [Math.random(), x]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
+let me = JSON.parse(localStorage.lg || '{}'), room = null, players = [], votes = [], online = new Set(), ch = null, msg = '', tu = false;
+me.id = me.id || crypto.randomUUID();
+const save = () => localStorage.lg = JSON.stringify(me);
+const isHost = () => room && room.host_id === me.id;
+const pname = id => (players.find(p => p.id === id) || {}).name || '?';
+const upd = async patch => { Object.assign(room, patch); await sb.from('rooms').update(patch).eq('code', room.code); render(); };
+
+/* ---------- ingresso / uscita ---------- */
+async function create() {
+  me.name = $('#nm').value.trim(); if (!me.name) return err('Scrivi il tuo nome');
+  const L = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  for (let i = 0; i < 5; i++) {
+    const code = Array.from({length: 5}, () => L[Math.random() * L.length | 0]).join('');
+    const { error } = await sb.from('rooms').insert({ code, host_id: me.id });
+    if (!error) return enter(code);
+  }
+  err('Impossibile creare la lobby, riprova');
+}
+async function join() {
+  me.name = $('#nm').value.trim(); if (!me.name) return err('Scrivi il tuo nome');
+  enter($('#cd').value.trim().toUpperCase());
+}
+async function enter(code) {
+  const { data: r } = await sb.from('rooms').select().eq('code', code).maybeSingle();
+  if (!r) { me.code = null; save(); return err('Lobby non trovata'); }
+  const { data: ps } = await sb.from('players').select().eq('room_code', code);
+  const p = ps.find(x => x.id === me.id) || ps.find(x => x.name.toLowerCase() === me.name.toLowerCase());
+  if (p) me.id = p.id;
+  else { if (ps.length >= 10) return err('Lobby piena (max 10)'); await sb.from('players').insert({ room_code: code, id: me.id, name: me.name }); }
+  me.code = code; save(); subscribe(code); load();
+}
+function leave() { if (ch) sb.removeChannel(ch); ch = null; room = null; me.code = null; save(); render(); }
+function err(m) { msg = m; render(); }
+
+/* ---------- realtime ---------- */
+function subscribe(code) {
+  if (ch) sb.removeChannel(ch);
+  const f = (table, col) => ({ event: '*', schema: 'public', table, filter: `${col}=eq.${code}` });
+  ch = sb.channel('lg' + code, { config: { presence: { key: me.id } } })
+    .on('postgres_changes', f('rooms', 'code'), load)
+    .on('postgres_changes', f('players', 'room_code'), load)
+    .on('postgres_changes', f('votes', 'room_code'), load)
+    .on('presence', { event: 'sync' }, () => { online = new Set(Object.keys(ch.presenceState())); render(); })
+    .subscribe(s => { if (s === 'SUBSCRIBED') ch.track({ t: Date.now() }); });
+}
+async function load() {
+  if (!me.code) return;
+  const [r, p, v] = await Promise.all([
+    sb.from('rooms').select().eq('code', me.code).maybeSingle(),
+    sb.from('players').select().eq('room_code', me.code),
+    sb.from('votes').select().eq('room_code', me.code)]);
+  if (!r.data) return leave();
+  room = r.data; players = (p.data || []).sort((a, b) => a.name.localeCompare(b.name)); votes = v.data || [];
+  render();
+}
+setInterval(load, 5000);
+
+/* ---------- logica di gioco (la guida l'host) ---------- */
+async function startGame() {
+  const ids = shuffle(players.filter(p => online.has(p.id)).map(p => p.id));
+  if (ids.length < 2) return err('Servono almeno 2 giocatori online');
+  await sb.from('players').update({ score: 0 }).eq('room_code', room.code);
+  await upd({ queue: ids, turn: -1, tie_ids: null, round_no: 1, used: [], started_at: new Date().toISOString(), settings: { ...room.settings, ext: false } });
+  nextTurn();
+}
+async function nextTurn() {
+  const t = room.turn + 1;
+  if (gameLeft() < 60000) return upd({ phase: 'ask' });
+  if (t >= room.queue.length) return upd({ phase: 'scores' });
+  const ok = PHRASES.filter(p => p.c === 'n' || room.settings[p.c]);
+  let used = room.used, pool = ok.filter(p => !used.includes(p.id));
+  if (!pool.length) { pool = ok; used = []; }
+  const ph = pool[Math.random() * pool.length | 0];
+  await upd({ phase: 'turn', turn: t, turn_id: room.turn_id + 1, indiziato: room.queue[t], phrase: ph.t, phrase_id: ph.id,
+    used: [...used, ph.id], deadline: new Date(Date.now() + room.settings.turn_sec * 1000).toISOString(), lied: null });
+}
+async function cont() { // dopo il round: vincitore unico o spareggio
+  const m = Math.max(...players.map(p => p.score)), L = players.filter(p => p.score === m).map(p => p.id);
+  if (L.length === 1) return upd({ phase: 'final' });
+  const rest = players.filter(p => !L.includes(p.id) && online.has(p.id)).map(p => p.id);
+  await upd({ round_no: room.round_no + 1, tie_ids: L, queue: rest.length ? [shuffle(rest)[0]] : shuffle(L), turn: -1 });
+  nextTurn();
+}
+async function newGame() {
+  await sb.from('players').update({ score: 0 }).eq('room_code', room.code);
+  await sb.from('votes').delete().eq('room_code', room.code);
+  upd({ phase: 'lobby', tie_ids: null, used: [], turn: 0, settings: { ...room.settings, ext: false } });
+}
+const vote = v => sb.from('votes').upsert({ room_code: room.code, turn_id: room.turn_id, voter: me.id, vote: v }, { onConflict: 'room_code,turn_id,voter' }).then(load);
+const reveal = lied => sb.rpc('reveal', { p_code: room.code, p_lied: lied, p_online: [...online] }).then(load);
+async function report() {
+  const note = prompt('Cosa non va in questa frase?'); if (!note) return;
+  await sb.from('reports').insert({ phrase_id: room.phrase_id, phrase: room.phrase, note, by: me.name }); alert('Segnalazione inviata');
+}
+function setting(k, val) { upd({ settings: { ...room.settings, [k]: val } }); }
+const gameLeft = () => room.settings.max_min > 0 && !room.settings.ext && room.started_at ? Date.parse(room.started_at) + room.settings.max_min * 60000 - Date.now() : Infinity;
+async function ext() { await upd({ settings: { ...room.settings, ext: true } }); nextTurn(); }
+const stop = () => upd({ phase: 'final' });
+let tt; function toast(m, ms = 12000) { const e = $('#toast'); e.textContent = m; e.style.display = 'block'; clearTimeout(tt); tt = setTimeout(() => e.style.display = 'none', ms); }
+let hostGone = 0;
+function checkHost() { // se l'host è offline da >8s, passa al primo giocatore online (ordine per id)
+  if (!room || !online.size || !online.has(me.id)) return;
+  if (online.has(room.host_id)) { hostGone = 0; return; }
+  hostGone = hostGone || Date.now(); if (Date.now() - hostGone < 8000) return;
+  const first = players.filter(p => online.has(p.id)).map(p => p.id).sort()[0];
+  if (first === me.id) { hostGone = 0; upd({ host_id: me.id }); toast('L\'host si è disconnesso: ora l\'host sei tu', 8000); }
+}
+const shownA = new Set();
+function alerts() { // avvisi tempo massimo: 15, 7, 2 minuti, poi fine tempo
+  if (!room) return; if (room.phase === 'lobby') shownA.clear();
+  if (room.phase === 'lobby' || room.phase === 'final') return;
+  const r = gameLeft(); if (r === Infinity) return;
+  const cur = [2, 7, 15].find(m => r > 0 && r <= m * 60000);
+  if (cur && !shownA.has(cur)) { [2, 7, 15].filter(m => m >= cur).forEach(m => shownA.add(m)); toast(`Mancano ${cur} minuti alla fine della partita`); }
+  if (r <= 0 && !shownA.has(0)) { shownA.add(0); toast('Tempo di gioco finito: chiudete questo turno, tutti devono aver votato', 20000); render(); }
+}
+
+/* ---------- viste ---------- */
+const eligible = () => players.filter(p => p.id !== room.indiziato && (!room.tie_ids || room.tie_ids.includes(p.id)));
+const turnVotes = () => votes.filter(v => v.turn_id === room.turn_id);
+const left = () => Math.max(0, Math.round((Date.parse(room.deadline) - Date.now()) / 1000));
+const fmt = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+const board = () => [...players].sort((a, b) => b.score - a.score).map(p =>
+  `<div class="row"><span>${esc(p.name)}</span><b>${p.score}</b></div>`).join('');
+
+function render() {
+  if (document.activeElement && document.activeElement.tagName === 'INPUT' && room) return;
+  const e = `<div class="err">${esc(msg)}</div>`; let h = '';
+  if (!room) {
+    h = `<h1>Lie Game</h1><div class="card"><label>Il tuo nome</label><input id="nm" maxlength="20" value="${esc(me.name)}">
+    <button onclick="create()">Crea lobby</button><hr style="border-color:#3a4075">
+    <input id="cd" maxlength="5" placeholder="Codice lobby" style="text-transform:uppercase"><button class="s" onclick="join()">Entra</button>${e}</div>`;
+  } else {
+    const host = isHost(), ph = room.phase, T = ph === 'turn' || ph === 'reveal';
+    let body = '';
+    if (ph === 'lobby') {
+      const S = room.settings;
+      body = `<div class="card"><div class="mut">Codice lobby (condividilo su Discord)</div><div class="code">${room.code}</div></div>
+      <div class="card"><h2>Giocatori</h2>${players.map(p => `<div class="row"><span><i class="dot ${online.has(p.id) ? 'on' : ''}"></i>${esc(p.name)}</span><span class="mut">${p.id === room.host_id ? 'host' : ''}</span></div>`).join('')}</div>
+      <div class="card"><h2>Impostazioni</h2>${host ? `
+        <div class="set">Timer turno (min) <input type="number" min="1" value="${S.turn_sec / 60}" onchange="setting('turn_sec',Math.max(1,+this.value)*60)"></div>
+        <div class="set">Tempo max partita <input type="number" min="0" value="${Math.floor(S.max_min / 60)}" onchange="setting('max_min',(+this.value)*60+${S.max_min % 60})"> h
+        <input type="number" min="0" max="59" value="${S.max_min % 60}" onchange="setting('max_min',${Math.floor(S.max_min / 60)}*60+(+this.value))"> min <span class="mut">(0 = nessun limite)</span></div>
+        <label><input type="checkbox" ${S.s ? 'checked' : ''} onchange="setting('s',this.checked)">Frasi sconce</label><br>
+        <label><input type="checkbox" ${S.b ? 'checked' : ''} onchange="setting('b',this.checked)">Black humor</label>` :
+        `<div>Timer: ${S.turn_sec / 60} min · Limite partita: ${S.max_min ? Math.floor(S.max_min / 60) + 'h ' + S.max_min % 60 + 'm' : 'nessuno'}<br>Sconce: ${S.s ? 'sì' : 'no'} · Black humor: ${S.b ? 'sì' : 'no'}</div>`}</div>
+      ${host ? `<button onclick="startGame()" ${players.filter(p => online.has(p.id)).length < 2 ? 'disabled' : ''}>Inizia partita</button>` : '<div class="mut">Aspetta che l\'host inizi la partita…</div>'}${e}`;
+    } else if (T) {
+      const ind = room.indiziato === me.id, V = turnVotes(), el = eligible(), tie = room.tie_ids, over = gameLeft() <= 0;
+      const mine = (V.find(v => v.voter === me.id) || {}).vote, canVote = !ind && el.some(p => p.id === me.id);
+      const on = el.filter(p => online.has(p.id) || V.some(v => v.voter === p.id));
+      const all = on.length > 0 && on.every(p => V.some(v => v.voter === p.id));
+      const vl = el.map(p => { const v = (V.find(x => x.voter === p.id) || {}).vote; return `<div class="row"><span>${esc(p.name)}</span><b class="${v === 'bugia' ? 'b' : 'v'}">${v ? (v === 'bugia' ? 'Bugia' : 'Verità') : '…'}</b></div>`; }).join('');
+      if (ph === 'turn') {
+        tu = left() <= 0; w3 = left() <= 30;
+        body = `<div class="card">${tie ? '<div class="mut">Spareggio</div>' : ''}${ind
+          ? `<h2>Sei l'INDIZIATO</h2><div class="phrase">${esc(room.phrase)}</div><div class="mut">Racconta questa frase come bugia, oppure di' una cosa vera su di te. Gli altri possono farti domande.</div><button class="s" onclick="report()">Segnala frase</button>`
+          : `<h2>Ascolta bene ${esc(pname(room.indiziato))}</h2>`}
+          <div class="timer" id="t">${fmt(left())}</div></div>
+        <div class="card"><h2>Voti</h2>${canVote && !mine && w3 ? `<div class="warn">${left() <= 0 ? 'Tempo scaduto: vota subito!' : 'Attenzione: allo scadere del tempo devi aver già votato!'}</div>` : ''}${vl || '<div class="mut">Nessun votante</div>'}
+        ${canVote ? `<button class="r ${mine === 'bugia' ? 'on' : ''}" onclick="vote('bugia')">Bugia</button><button class="g ${mine === 'verita' ? 'on' : ''}" onclick="vote('verita')">Verità</button>` : ''}
+        ${!ind && !canVote ? '<div class="mut">Spareggio: votano solo gli spareggianti</div>' : ''}</div>
+        ${ind && over && !all ? '<div class="warn">Tempo di gioco finito: tutti devono aver votato per chiudere il turno.</div>' : ''}
+        ${ind && (over ? all : (all || tu)) ? `<div class="card"><b>${all && !tu ? 'Tutti hanno votato: puoi rivelare subito.' : 'Tempo scaduto.'}</b><br>
+        <button class="r" onclick="reveal(true)">Ho mentito</button><button class="g" onclick="reveal(false)">Ho detto la verità</button></div>` : ''}
+        ${host ? '<button class="s" onclick="nextTurn()">Salta turno</button>' : ''}`;
+      } else {
+        const lied = room.lied, ans = lied ? 'bugia' : 'verita';
+        body = `<div class="card"><h2>${esc(pname(room.indiziato))} ha ${lied ? '<span class="b">mentito</span>' : '<span class="v">detto la verità</span>'}</h2>
+        <div class="phrase">${esc(room.phrase)}</div><button class="s" onclick="report()">Segnala frase</button></div>
+        <div class="card">${el.filter(p => online.has(p.id) || V.some(v => v.voter === p.id)).map(p => { const v = (V.find(x => x.voter === p.id) || {}).vote; const ok = v === ans;
+          return `<div class="row"><span>${esc(p.name)}</span><b class="${ok ? 'v' : 'b'}">${ok ? '+2' : '−1'}</b></div>`; }).join('')}</div>
+        <div class="card"><h2>Punteggi</h2>${board()}</div>
+        ${host || ind ? '<button onclick="nextTurn()">Avanti</button>' : '<div class="mut">Aspetta il prossimo turno…</div>'}`;
+      }
+    } else if (ph === 'ask') {
+      body = `<div class="card"><h2>Tempo di gioco quasi finito</h2><div>Manca meno di un minuto: il prossimo turno non parte da solo.</div>
+      ${host ? '<button onclick="ext()">Continua a giocare</button><button class="s" onclick="stop()">Fermati e calcola il punteggio</button>' : '<div class="mut">L\'host sta decidendo se continuare…</div>'}</div>
+      <div class="card"><h2>Punteggi</h2>${board()}</div>`;
+    } else if (ph === 'scores') {
+      body = `<div class="card"><h2>${room.tie_ids ? 'Spareggio concluso' : 'Round concluso'}</h2>${board()}</div>
+      ${host ? '<button onclick="cont()">Continua</button>' : '<div class="mut">Aspetta l\'host…</div>'}`;
+    } else if (ph === 'final') {
+      const m = Math.max(...players.map(p => p.score)), W = players.filter(p => p.score === m).map(p => esc(p.name)).join(' e ');
+      body = `<div class="card"><h2>Vince ${W}!</h2>${board()}</div>${host ? '<button onclick="newGame()">Nuova partita</button>' : ''}`;
+    }
+    h = `<div class="row"><b>Lobby ${room.code}</b><span class="mut">${esc(me.name)}</span></div>${body}
+    <button class="s" onclick="leave()">Esci</button>`;
+  }
+  app.innerHTML = h;
+}
+let w3 = false;
+setInterval(() => {
+  checkHost(); alerts();
+  const t = $('#t'); if (!t || !room || room.phase !== 'turn') return;
+  t.textContent = fmt(left());
+  if (left() <= 30 && !w3) { w3 = true; render(); }
+  if (left() <= 0 && !tu) { tu = true; render(); }
+}, 1000);
+
+render();
+if (me.code && me.name) enter(me.code);
+</script>
+</body>
+</html>
