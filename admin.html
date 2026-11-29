@@ -16,8 +16,8 @@ button{background:var(--y);color:#1b1f3b;font-weight:700;cursor:pointer;margin:4
 button.s{background:transparent;color:var(--ink);border-color:#3a4075}button.r{background:var(--r);color:#fff}
 .mut{color:var(--mut);font-size:.9rem}.b{color:var(--r);font-weight:700}.err{color:var(--r);min-height:1.4em}
 .phrase{font-size:1.1rem;font-weight:700;margin:6px 0}.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
-.chip{display:inline-block;background:#3a4075;border-radius:999px;padding:4px 6px 4px 12px;margin:3px}.chip button{padding:0 8px;margin:0 0 0 4px;border-radius:999px}
 .tag{display:inline-block;border-radius:6px;padding:0 7px;font-size:.8rem;font-weight:700;background:#3a4075}.tag.s{background:var(--r)}
+.chip{display:inline-block;background:#3a4075;border-radius:999px;padding:4px 6px 4px 12px;margin:3px}.chip button{padding:0 8px;margin:0 0 0 4px;border-radius:999px}
 details{margin:10px 0}summary{cursor:pointer;font-weight:700}.f{display:flex;gap:8px}.f>*{flex:1}
 </style>
 </head>
@@ -27,11 +27,15 @@ details{margin:10px 0}summary{cursor:pointer;font-weight:700}.f{display:flex;gap
 <script src="config.js"></script>
 <script>
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
-const ADMIN_EMAIL = 'admin@test.local'; // l'utente creato su Supabase: qui si chiede solo la password
+const ADMIN_EMAIL = 'admin@test.local';
 const $ = s => document.querySelector(s), app = $('#app');
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const norm = s => String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-let tab = 'nuova', reports = [], phrases = [], pmap = {}, q = '', fcat = 'all', fst = 'all', shown = 50, editR = null, editP = null, props = [], kws = [], pst = 'attesa', editQ = null;
+const PAGES = ['frasi', 'proposte', 'parole', 'segnalazioni'];
+let tab = PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'frasi';
+let reports = [], phrases = [], pmap = {}, props = [], kws = [], rules = {};
+let q = '', fcat = 'all', fst = 'all', shown = 50, pst = 'attesa', rst = 'nuova', editR = null, editP = null, editQ = null;
+const go = k => { tab = k; location.hash = k; render(); };
 
 async function init() { const { data } = await sb.auth.getSession(); data.session ? load() : login(); }
 function login(m = '') {
@@ -54,16 +58,17 @@ async function fetchAll() { // 1000 righe per volta (limite Supabase)
 }
 async function load() {
   try {
-    const r = await sb.from('reports').select().order('at', { ascending: false }); if (r.error) throw r.error;
-    reports = r.data; phrases = await fetchAll(); pmap = Object.fromEntries(phrases.map(p => [p.id, p]));
-    const [pr, kw] = await Promise.all([sb.from('proposals').select().order('at', { ascending: false }), sb.from('keywords').select().order('word')]);
-    if (pr.error) throw pr.error; if (kw.error) throw kw.error; props = pr.data; kws = kw.data;
+    const [r, pr, kw, ru] = await Promise.all([sb.from('reports').select().order('at', { ascending: false }), sb.from('proposals').select().order('at', { ascending: false }),
+      sb.from('keywords').select().order('word'), sb.from('rules').select()]);
+    for (const x of [r, pr, kw, ru]) if (x.error) throw x.error;
+    reports = r.data; props = pr.data; kws = kw.data; rules = Object.fromEntries(ru.data.map(x => [x.key, x.val]));
+    phrases = await fetchAll(); pmap = Object.fromEntries(phrases.map(p => [p.id, p]));
   } catch (e) { app.innerHTML = `<div class="card err">Errore: ${esc(e.message)}</div><button class="s" onclick="logout()">Esci</button>`; return; }
   render();
 }
 const run = async q => { const { error } = await q; if (error) alert('Errore: ' + error.message); else load(); };
 
-/* ---- azioni sulle frasi ---- */
+/* ---- frasi ---- */
 const togglePhrase = id => run(sb.from('phrases').update({ active: !pmap[id].active }).eq('id', id));
 const delPhrase = id => confirm('Eliminare definitivamente questa frase?') && run(sb.from('phrases').delete().eq('id', id));
 async function savePhrase(id, rid) {
@@ -75,19 +80,13 @@ async function savePhrase(id, rid) {
 }
 async function addPhrase() {
   const testo = $('#nt').value.trim(); if (!testo) return;
+  if (phrases.some(p => norm(p.testo) === norm(testo))) return alert('Questa frase esiste già');
   await run(sb.from('phrases').insert({ testo, cat: $('#nc').value }));
 }
-/* ---- azioni sulle segnalazioni ---- */
-const setStatus = (id, status) => run(sb.from('reports').update({ status }).eq('id', id));
-const delReport = id => confirm('Eliminare definitivamente questa segnalazione?') && run(sb.from('reports').delete().eq('id', id));
-
-/* ---- importazione ---- */
 async function importRows(rows) {
   const have = new Set(phrases.map(p => norm(p.testo))), fresh = [];
   for (const r of rows) { const k = norm(r.testo); if (!have.has(k)) { have.add(k); fresh.push(r); } }
-  for (let i = 0; i < fresh.length; i += 200) {
-    const { error } = await sb.from('phrases').insert(fresh.slice(i, i + 200)); if (error) return alert('Errore: ' + error.message);
-  }
+  for (let i = 0; i < fresh.length; i += 200) { const { error } = await sb.from('phrases').insert(fresh.slice(i, i + 200)); if (error) return alert('Errore: ' + error.message); }
   alert(`Importate ${fresh.length} frasi (${rows.length - fresh.length} già presenti, saltate)`); load();
 }
 async function importTxt(inp) {
@@ -96,15 +95,8 @@ async function importTxt(inp) {
   inp.value = ''; if (!rows.length) return alert('Nessuna frase trovata (formato: "1. testo")');
   if (confirm(`Importare ${rows.length} frasi come ${cat === 'n' ? 'normali' : 'spicy'}?`)) importRows(rows);
 }
-async function importJs() {
-  try {
-    const P = new Function((await (await fetch('phrases.js?' + Date.now())).text()) + ';return PHRASES')();
-    const rows = P.filter(p => p.c === 'n' || p.c === 's').map(p => ({ testo: p.t, cat: p.c }));
-    if (confirm(`Importare ${rows.length} frasi da phrases.js?`)) importRows(rows);
-  } catch (e) { alert('phrases.js non trovato o non valido'); }
-}
 
-/* ---- proposte e parole ---- */
+/* ---- proposte ---- */
 async function approveRows(rows) { // le proposte diventano frasi (saltando i duplicati) e spariscono dalle proposte
   const have = new Set(phrases.map(p => norm(p.testo))), fresh = [];
   for (const r of rows) { const k = norm(r.testo); if (!have.has(k)) { have.add(k); fresh.push({ testo: r.testo, cat: r.cat }); } }
@@ -115,65 +107,84 @@ async function approveRows(rows) { // le proposte diventano frasi (saltando i du
 }
 const approveAll = () => { const rows = props.filter(p => p.status === 'attesa'); confirm(`Confermare tutte le ${rows.length} proposte in attesa?`) && approveRows(rows); };
 const clearRejected = () => confirm('Eliminare tutte le proposte bocciate?') && run(sb.from('proposals').delete().eq('status', 'bocciata'));
+const setProp = (id, patch) => run(sb.from('proposals').update(patch).eq('id', id));
 async function saveProp(id) {
   const testo = $('#tx').value.trim(); if (!testo) return alert('Il testo non può essere vuoto');
   const { error } = await sb.from('proposals').update({ testo, cat: $('#ec').value }).eq('id', id); if (error) return alert('Errore: ' + error.message);
   editQ = null; load();
 }
+function propCard(p) {
+  const isEd = editQ === p.id, boc = p.status === 'bocciata';
+  return `<div class="card"><div class="mut">da ${esc(p.by || '?')} · ${new Date(p.at).toLocaleString('it-IT')} · <span class="tag ${p.cat}">${p.cat === 's' ? 'spicy' : 'normale'}</span></div>
+  ${boc && p.motivo ? `<div class="b">${esc(p.motivo)}</div>` : ''}
+  ${isEd ? `<textarea id="tx" rows="3">${esc(p.testo)}</textarea><select id="ec"><option value="n" ${p.cat === 'n' ? 'selected' : ''}>Normale</option><option value="s" ${p.cat === 's' ? 'selected' : ''}>Spicy</option></select>
+  <button onclick="saveProp(${p.id})">Salva</button><button class="s" onclick="editQ=null;render()">Annulla</button>`
+  : `<div class="phrase">${esc(p.testo)}</div><button onclick="approveRows([props.find(x=>x.id===${p.id})])">${boc ? 'Conferma comunque' : 'Conferma'}</button>
+  <button class="s" onclick="editQ=${p.id};render()">Modifica</button>
+  <button class="s" onclick="setProp(${p.id},{cat:'${p.cat === 's' ? 'n' : 's'}'})">Passa a ${p.cat === 's' ? 'normale' : 'spicy'}</button>
+  ${boc ? `<button class="s" onclick="setProp(${p.id},{status:'attesa',motivo:null})">Rimetti in attesa</button><button class="r" onclick="run(sb.from('proposals').delete().eq('id',${p.id}))">Elimina</button>`
+        : `<button class="r" onclick="setProp(${p.id},{status:'bocciata',motivo:'Bocciata a mano'})">Boccia</button>`}`}</div>`;
+}
+
+/* ---- parole e regole ---- */
 async function addKw() {
   const word = $('#kw').value.trim().toLowerCase(); if (!word) return;
   const { error } = await sb.from('keywords').insert({ word, kind: $('#kk').value });
   if (error) return alert(error.code === '23505' ? 'Parola già presente' : 'Errore: ' + error.message); load();
 }
 const delKw = id => run(sb.from('keywords').delete().eq('id', id));
-function propCard(p) {
-  const isEd = editQ === p.id;
-  return `<div class="card"><div class="mut">da ${esc(p.by || '?')} · ${new Date(p.at).toLocaleString('it-IT')} · <span class="tag ${p.cat}">${p.cat === 's' ? 'spicy' : 'normale'}</span></div>
-  ${isEd ? `<textarea id="tx" rows="3">${esc(p.testo)}</textarea><select id="ec"><option value="n" ${p.cat === 'n' ? 'selected' : ''}>Normale</option><option value="s" ${p.cat === 's' ? 'selected' : ''}>Spicy</option></select>
-  <button onclick="saveProp(${p.id})">Salva</button><button class="s" onclick="editQ=null;render()">Annulla</button>`
-  : `<div class="phrase">${esc(p.testo)}</div><button onclick="approveRows([props.find(x=>x.id===${p.id})])">${p.status === 'bocciata' ? 'Conferma comunque' : 'Conferma'}</button>
-  <button class="s" onclick="editQ=${p.id};render()">Modifica</button>
-  <button class="s" onclick="run(sb.from('proposals').update({cat:'${p.cat === 's' ? 'n' : 's'}'}).eq('id',${p.id}))">Passa a ${p.cat === 's' ? 'normale' : 'spicy'}</button>
-  <button class="r" onclick="run(sb.from('proposals').delete().eq('id',${p.id}))">Scarta</button>`}</div>`;
+async function saveRules() {
+  const rows = [['min_len', '#r1'], ['max_len', '#r2'], ['min_words', '#r3']].map(([key, sel]) => ({ key, val: Math.max(1, parseInt($(sel).value) || 1) }));
+  if (rows[0].val > rows[1].val) return alert('Il minimo di caratteri non può superare il massimo');
+  const { error } = await sb.from('rules').upsert(rows); if (error) return alert('Errore: ' + error.message); load();
 }
+
+/* ---- segnalazioni ---- */
+const setStatus = (id, status) => run(sb.from('reports').update({ status }).eq('id', id));
+const delReport = id => confirm('Eliminare definitivamente questa segnalazione?') && run(sb.from('reports').delete().eq('id', id));
 
 /* ---- viste ---- */
 function render() {
-  const n = reports.filter(r => r.status === 'nuova').length;
-  const tabs = [['nuova', `Nuove (${n})`], ['archiviata', `Archiviate (${reports.length - n})`], ['frasi', `Frasi (${phrases.length})`], ['proposte', `Proposte (${props.filter(p => p.status === 'attesa').length})`], ['parole', 'Parole']]
-    .map(([k, l]) => `<button class="${tab === k ? '' : 's'}" onclick="tab='${k}';render()">${l}</button>`).join('');
+  const pend = props.filter(p => p.status === 'attesa'), boc = props.filter(p => p.status === 'bocciata'), nrep = reports.filter(r => r.status === 'nuova').length;
+  const L = { frasi: `Frasi (${phrases.length})`, proposte: `Proposte (${pend.length})`, parole: 'Parole bloccanti', segnalazioni: `Segnalazioni (${nrep})` };
+  const tabs = PAGES.map(k => `<button class="${tab === k ? '' : 's'}" onclick="go('${k}')">${L[k]}</button>`).join('');
   let body = '';
-  if (tab === 'proposte') {
-    const pend = props.filter(p => p.status === 'attesa'), boc = props.filter(p => p.status === 'bocciata'), list = pst === 'attesa' ? pend : boc;
-    body = `<div><button class="${pst === 'attesa' ? '' : 's'}" onclick="pst='attesa';render()">In attesa (${pend.length})</button>
-      <button class="${pst === 'bocciata' ? '' : 's'}" onclick="pst='bocciata';render()">Bocciate dalle parole (${boc.length})</button></div>
+  if (tab === 'frasi') {
+    body = `<div class="card"><b>Nuova frase</b><textarea id="nt" rows="2" placeholder="Scrivi la frase…"></textarea>
+      <div class="f"><select id="nc"><option value="n">Normale</option><option value="s">Spicy</option></select><button onclick="addPhrase()">Aggiungi</button></div></div>
+      <details><summary>Importa frasi da file</summary><div class="card"><div class="mut">File .txt con righe "1. frase", nella categoria:</div>
+        <div class="f"><select id="ic"><option value="n">Normali</option><option value="s">Spicy</option></select><input type="file" accept=".txt" onchange="importTxt(this)"></div></div></details>
+      <div class="card"><input id="qs" placeholder="Cerca per parole…" value="${esc(q)}" oninput="q=this.value;shown=50;renderList()">
+      <div class="f"><select onchange="fcat=this.value;shown=50;renderList()">${[['all', 'Tutte le categorie'], ['n', 'Normali'], ['s', 'Spicy']].map(([v, l]) => `<option value="${v}" ${fcat === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <select onchange="fst=this.value;shown=50;renderList()">${[['all', 'Tutte'], ['on', 'Solo attive'], ['off', 'Solo disattivate']].map(([v, l]) => `<option value="${v}" ${fst === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div><div id="list"></div>`;
+  } else if (tab === 'proposte') {
+    const list = pst === 'attesa' ? pend : boc;
+    body = `<div><button class="${pst === 'attesa' ? '' : 's'}" onclick="pst='attesa';render()">In attesa di conferma (${pend.length})</button>
+      <button class="${pst === 'bocciata' ? '' : 's'}" onclick="pst='bocciata';render()">Bocciate (${boc.length})</button></div>
       ${list.length ? (pst === 'attesa' ? `<button onclick="approveAll()">Conferma tutte (${list.length})</button>` : `<button class="r" onclick="clearRejected()">Elimina tutte</button>`) : ''}
       ${list.map(propCard).join('') || '<div class="mut">Nessuna proposta qui.</div>'}`;
   } else if (tab === 'parole') {
     const chips = k => kws.filter(w => w.kind === k).map(w => `<span class="chip">${esc(w.word)}<button class="s" onclick="delKw(${w.id})">×</button></span>`).join('') || '<span class="mut">nessuna</span>';
-    body = `<div class="card"><div class="mut">Valgono per le frasi proposte dai giocatori. Parola intera, senza distinzione tra maiuscole e minuscole (gli accenti devono coincidere). Metti * in fondo per includere le varianti: drog* trova droga, droghe, drogato.</div>
+    body = `<div class="card"><b>Controlli automatici sulle proposte</b>
+      <div class="mut">Una frase fuori da questi limiti viene rifiutata subito. Le frasi senza senso (caratteri a caso, tasti premuti a caso, parole ripetute, troppe consonanti di fila) finiscono tra le bocciate.</div>
+      <div class="f"><label class="mut">Caratteri minimi<input id="r1" type="number" min="1" value="${rules.min_len ?? 20}"></label>
+      <label class="mut">Caratteri massimi<input id="r2" type="number" min="1" value="${rules.max_len ?? 250}"></label>
+      <label class="mut">Parole minime<input id="r3" type="number" min="1" value="${rules.min_words ?? 4}"></label></div><button onclick="saveRules()">Salva limiti</button></div>
+      <div class="card"><div class="mut">Parola intera, senza distinzione tra maiuscole e minuscole (gli accenti devono coincidere). Metti * in fondo per includere le varianti: drog* trova droga, droghe, drogato.</div>
       <div class="f"><input id="kw" placeholder="parola" onkeydown="if(event.key==='Enter')addKw()"><select id="kk"><option value="block">Boccia la frase</option><option value="spicy">Mette in spicy</option></select><button onclick="addKw()">Aggiungi</button></div></div>
-      <div class="card"><b>Parole che bocciano</b><div>${chips('block')}</div></div><div class="card"><b>Parole che mettono in spicy</b><div>${chips('spicy')}</div></div>`;
-  } else if (tab === 'frasi') {
-    body = `<div class="card"><input id="qs" placeholder="Cerca per parole…" value="${esc(q)}" oninput="q=this.value;shown=50;renderList()">
-      <div class="f"><select onchange="fcat=this.value;shown=50;renderList()">${[['all', 'Tutte le categorie'], ['n', 'Normali'], ['s', 'Spicy']].map(([v, l]) => `<option value="${v}" ${fcat === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
-      <select onchange="fst=this.value;shown=50;renderList()">${[['all', 'Tutte'], ['on', 'Solo attive'], ['off', 'Solo disattivate']].map(([v, l]) => `<option value="${v}" ${fst === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>
-      <details open><summary>Aggiungi o importa frasi</summary><div class="card">
-        <textarea id="nt" rows="2" placeholder="Nuova frase"></textarea><div class="f"><select id="nc"><option value="n">Normale</option><option value="s">Spicy</option></select><button onclick="addPhrase()">Aggiungi</button></div><hr style="border-color:#3a4075">
-        <div class="mut">Importa da file .txt (righe "1. frase") nella categoria:</div>
-        <div class="f"><select id="ic"><option value="n">Normali</option><option value="s">Spicy</option></select><input type="file" accept=".txt" onchange="importTxt(this)"></div>
-        <button class="s" onclick="importJs()">Importa da phrases.js</button></div></details><div id="list"></div>`;
+      <div class="card"><b>Parole bloccanti</b><div>${chips('block')}</div></div><div class="card"><b>Parole che mettono in spicy</b><div>${chips('spicy')}</div></div>`;
   } else {
-    body = reports.filter(r => r.status === tab).map(r => {
-      const p = pmap[r.phrase_id], cur = p ? p.testo : r.phrase, isEd = editR === r.id;
-      return `<div class="card"><div class="mut">Frase #${r.phrase_id} · segnalata da ${esc(r.by)} · ${new Date(r.at).toLocaleString('it-IT')}</div>
-      ${isEd ? `<textarea id="tx" rows="4">${esc(cur)}</textarea><button onclick="savePhrase(${r.phrase_id},${r.id})">Salva e archivia</button><button class="s" onclick="editR=null;render()">Annulla</button>`
-      : `<div class="phrase">${esc(cur)}</div>${!p ? '<div class="b">Frase eliminata dal database</div>' : !p.active ? '<div class="b">DISATTIVATA</div>' : ''}`}
-      <div>Segnalazione: <i>${esc(r.note)}</i></div>
-      ${isEd ? '' : `${p ? `<button onclick="editR=${r.id};render()">Modifica frase</button><button class="s" onclick="togglePhrase(${p.id})">${p.active ? 'Disattiva frase' : 'Riattiva frase'}</button>` : ''}
-      <button class="s" onclick="setStatus(${r.id},'${tab === 'nuova' ? 'archiviata' : 'nuova'}')">${tab === 'nuova' ? 'Archivia' : 'Rimetti tra le nuove'}</button>
-      <button class="r" onclick="delReport(${r.id})">Elimina segnalazione</button>`}</div>`;
-    }).join('') || '<div class="mut">Nessuna segnalazione qui.</div>';
+    body = `<div><button class="${rst === 'nuova' ? '' : 's'}" onclick="rst='nuova';render()">Nuove (${nrep})</button><button class="${rst === 'archiviata' ? '' : 's'}" onclick="rst='archiviata';render()">Archiviate (${reports.length - nrep})</button></div>` +
+      (reports.filter(r => r.status === rst).map(r => {
+        const p = pmap[r.phrase_id], cur = p ? p.testo : r.phrase, isEd = editR === r.id;
+        return `<div class="card"><div class="mut">Frase #${r.phrase_id} · segnalata da ${esc(r.by)} · ${new Date(r.at).toLocaleString('it-IT')}</div>
+        ${isEd ? `<textarea id="tx" rows="4">${esc(cur)}</textarea><button onclick="savePhrase(${r.phrase_id},${r.id})">Salva e archivia</button><button class="s" onclick="editR=null;render()">Annulla</button>`
+        : `<div class="phrase">${esc(cur)}</div>${!p ? '<div class="b">Frase eliminata dal database</div>' : !p.active ? '<div class="b">DISATTIVATA</div>' : ''}`}
+        <div>Segnalazione: <i>${esc(r.note)}</i></div>
+        ${isEd ? '' : `${p ? `<button onclick="editR=${r.id};render()">Modifica frase</button><button class="s" onclick="togglePhrase(${p.id})">${p.active ? 'Disattiva frase' : 'Riattiva frase'}</button>` : ''}
+        <button class="s" onclick="setStatus(${r.id},'${rst === 'nuova' ? 'archiviata' : 'nuova'}')">${rst === 'nuova' ? 'Archivia' : 'Rimetti tra le nuove'}</button>
+        <button class="r" onclick="delReport(${r.id})">Elimina segnalazione</button>`}</div>`;
+      }).join('') || '<div class="mut">Nessuna segnalazione qui.</div>');
   }
   app.innerHTML = `<div class="row"><h1>Admin</h1><span><button class="s" onclick="load()">Aggiorna</button><button class="s" onclick="logout()">Esci</button></span></div>${tabs}${body}`;
   if (tab === 'frasi') renderList();
