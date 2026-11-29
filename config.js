@@ -1,3 +1,2 @@
-// Supabase > Project Settings > API: copia "Project URL" e la chiave "anon public"
-const SUPABASE_URL = 'https://INCOLLA-QUI.supabase.co';
-const SUPABASE_KEY = 'INCOLLA-QUI-LA-CHIAVE-ANON';
+const SUPABASE_URL = 'https://tblqznzhkoktzrzhugdn.supabase.co';
+const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRibHF6bnpoa29rdHpyemh1Z2RuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU5NjEyMzMsImV4cCI6MjExMTUzNzIzM30.aQwXKCZ7vZkg8a-PUexzyGubczhKEodC-NT4PbW02TE';
