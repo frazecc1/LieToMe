@@ -8,7 +8,11 @@
 <style>
 :root{--bg:#1b1f3b;--card:#262b52;--ink:#f3f1ea;--mut:#9aa0c9;--y:#ffd23f;--r:#ef476f;--g:#2ec4b6}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 "Bricolage Grotesque",system-ui,sans-serif;padding:16px;max-width:560px;margin:auto}
+body{margin:0;background:transparent;color:var(--ink);font:16px/1.4 "Bricolage Grotesque",system-ui,sans-serif;padding:16px;max-width:560px;margin:auto}
+html{background:radial-gradient(circle at 20% -10%,#323a85,#1b1f3b 55%) fixed #1b1f3b;min-height:100%}
+.hero{text-align:center;margin:18px 0 10px}.hero h1{font-size:3.2rem;margin:0;color:var(--y);letter-spacing:-.02em}
+.codein{text-align:center;font-size:1.6rem;font-weight:800;letter-spacing:.3em;text-transform:uppercase}
+.modal{position:fixed;inset:0;background:rgba(10,12,30,.82);display:flex;align-items:center;justify-content:center;padding:16px;z-index:8}.pop{width:100%;max-width:380px;text-align:center}
 h1{font-size:2.4rem;font-weight:800;margin:.2em 0}h2{margin:.2em 0}
 .card{background:var(--card);border-radius:14px;padding:14px;margin:12px 0}
 button,input{font:inherit;border-radius:10px;border:2px solid transparent;padding:10px 14px}
@@ -34,7 +38,6 @@ button.on{outline:3px solid #fff}button:disabled{opacity:.4}
 <div id="toast"></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="config.js"></script>
-<script src="phrases.js"></script>
 <script>
 /* config.js deve contenere:  const SUPABASE_URL='https://xxx.supabase.co'; const SUPABASE_KEY='anon-public-key'; */
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -49,20 +52,15 @@ const pname = id => (players.find(p => p.id === id) || {}).name || '?';
 const upd = async patch => { Object.assign(room, patch); await sb.from('rooms').update(patch).eq('code', room.code); render(); };
 
 /* ---------- ingresso / uscita ---------- */
+const up = el => el.value = el.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+function setName() { const n = $('#nm').value.trim(); if (!n) return err('Scrivi il tuo nome'); me.name = n; save(); msg = ''; render(); }
 async function create() {
-  me.name = $('#nm').value.trim(); if (!me.name) return err('Scrivi il tuo nome');
-  const L = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
-  for (let i = 0; i < 5; i++) {
-    const code = Array.from({length: 5}, () => L[Math.random() * L.length | 0]).join('');
-    const { error } = await sb.from('rooms').insert({ code, host_id: me.id });
-    if (!error) return enter(code);
-  }
-  err('Impossibile creare la lobby, riprova');
+  const code = $('#cc').value; if (code.length !== 5) return err('Il codice deve avere 5 caratteri (lettere o numeri)');
+  const { error } = await sb.from('rooms').insert({ code, host_id: me.id });
+  if (error) return err(error.code === '23505' ? 'Codice già in uso, scegline un altro' : 'Errore: ' + error.message);
+  enter(code);
 }
-async function join() {
-  me.name = $('#nm').value.trim(); if (!me.name) return err('Scrivi il tuo nome');
-  enter($('#cd').value.trim().toUpperCase());
-}
+function join() { const code = $('#cj').value; if (code.length !== 5) return err('Il codice ha 5 caratteri'); enter(code); }
 async function enter(code) {
   const { data: r } = await sb.from('rooms').select().eq('code', code).maybeSingle();
   if (!r) { me.code = null; save(); return err('Lobby non trovata'); }
@@ -73,7 +71,7 @@ async function enter(code) {
   me.code = code; save(); subscribe(code); load();
 }
 function leave() { if (ch) sb.removeChannel(ch); ch = null; room = null; me.code = null; save(); render(); }
-function err(m) { msg = m; render(); }
+function err(m) { msg = m; const x = $('#err'); if (x) x.textContent = m; else render(); setTimeout(() => { if (msg === m) { msg = ''; const y = $('#err'); if (y) y.textContent = ''; } }, 4000); }
 
 /* ---------- realtime ---------- */
 function subscribe(code) {
@@ -110,10 +108,11 @@ async function nextTurn() {
   const t = room.turn + 1;
   if (gameLeft() < 60000) return upd({ phase: 'ask' });
   if (t >= room.queue.length) return upd({ phase: 'scores' });
-  const ok = PHRASES.filter(p => p.c === 'n' ? room.settings.n !== false : p.c === 's' ? !!room.settings.s : false);
-  let used = room.used, pool = ok.filter(p => !used.includes(p.id));
-  if (!pool.length) { pool = ok; used = []; }
-  const ph = pool[Math.random() * pool.length | 0];
+  const cats = [room.settings.n !== false && 'n', room.settings.s && 's'].filter(Boolean);
+  let used = room.used, { data: rows } = await sb.rpc('random_phrase', { p_cats: cats, p_used: used });
+  if (!rows || !rows.length) { used = []; ({ data: rows } = await sb.rpc('random_phrase', { p_cats: cats, p_used: [] })); }
+  if (!rows || !rows.length) return err('Nessuna frase disponibile: controlla le categorie o importa le frasi');
+  const ph = { id: rows[0].id, t: rows[0].testo };
   await upd({ phase: 'turn', turn: t, turn_id: room.turn_id + 1, indiziato: room.queue[t], phrase: ph.t, phrase_id: ph.id,
     used: [...used, ph.id], deadline: new Date(Date.now() + room.settings.turn_sec * 1000).toISOString(), lied: null });
 }
@@ -173,11 +172,13 @@ const board = () => [...players].sort((a, b) => b.score - a.score).map(p =>
 
 function render() {
   if (document.activeElement && document.activeElement.tagName === 'INPUT' && document.activeElement.type !== 'checkbox' && room) return;
-  const e = `<div class="err">${esc(msg)}</div>`; let h = '';
+  const e = `<div class="err" id="err">${esc(msg)}</div>`; let h = '';
   if (!room) {
-    h = `<h1>Lie Game</h1><div class="card"><label>Il tuo nome</label><input id="nm" maxlength="20" value="${esc(me.name)}">
-    <button onclick="create()">Crea lobby</button><hr style="border-color:#3a4075">
-    <input id="cd" maxlength="5" placeholder="Codice lobby" style="text-transform:uppercase"><button class="s" onclick="join()">Entra</button>${e}</div>`;
+    h = `<div class="hero"><h1>Lie Game</h1><div class="mut">Bugia o verità? Scoprilo dagli amici.</div></div>
+    ${me.name ? `<div class="row"><span>Ciao <b>${esc(me.name)}</b></span><button class="s" onclick="me.name='';render()">Cambia nome</button></div>
+    <div class="card"><h2>Crea una stanza</h2><div class="mut">Scegli tu il codice di 5 caratteri</div><input id="cc" class="codein" maxlength="5" placeholder="ABC12" oninput="up(this)"><button onclick="create()">Crea stanza</button></div>
+    <div class="card"><h2>Entra in una stanza</h2><input id="cj" class="codein" maxlength="5" placeholder="CODICE" oninput="up(this)"><button class="s" onclick="join()">Entra</button></div>${e}` :
+    `<div class="modal"><div class="card pop"><h2>Benvenuto!</h2><div class="mut">Come ti chiami?</div><input id="nm" maxlength="20" placeholder="Il tuo nome" onkeydown="if(event.key==='Enter')setName()"><button onclick="setName()">Continua</button>${e}</div></div>`}`;
   } else {
     const host = isHost(), ph = room.phase, T = ph === 'turn' || ph === 'reveal';
     let body = '';
@@ -235,7 +236,7 @@ function render() {
     h = `<div class="row"><b>Lobby ${room.code}</b><span class="mut">${esc(me.name)}</span></div>${body}
     <button class="s" onclick="leave()">Esci</button>`;
   }
-  app.innerHTML = h;
+  app.innerHTML = h; if (!me.name) setTimeout(() => { const n = $('#nm'); if (n) n.focus(); }, 50);
 }
 let w3 = false;
 setInterval(() => {
