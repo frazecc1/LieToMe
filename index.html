@@ -15,8 +15,8 @@ html{background:radial-gradient(circle at 20% -10%,#323a85,#1b1f3b 55%) fixed #1
 .modal{position:fixed;inset:0;background:rgba(10,12,30,.82);display:flex;align-items:center;justify-content:center;padding:16px;z-index:8}.pop{width:100%;max-width:380px;text-align:center}
 h1{font-size:2.4rem;font-weight:800;margin:.2em 0}h2{margin:.2em 0}
 .card{background:var(--card);border-radius:14px;padding:14px;margin:12px 0}
-button,input{font:inherit;border-radius:10px;border:2px solid transparent;padding:10px 14px}
-input{background:#12152b;color:var(--ink);border-color:#3a4075;width:100%;margin:4px 0}
+button,input,textarea,select{font:inherit;border-radius:10px;border:2px solid transparent;padding:10px 14px}
+input,textarea,select{background:#12152b;color:var(--ink);border-color:#3a4075;width:100%;margin:4px 0}
 input[type=checkbox]{width:auto;margin-right:8px}
 button{background:var(--y);color:#1b1f3b;font-weight:700;cursor:pointer;margin:4px 4px 4px 0}
 button.s{background:transparent;color:var(--ink);border-color:#3a4075}
@@ -60,6 +60,14 @@ async function create() {
   if (error) return err(error.code === '23505' ? 'Codice già in uso, scegline un altro' : 'Errore: ' + error.message);
   enter(code);
 }
+async function propose() {
+  const t = $('#pt').value.trim(); if (t.length < 10) return pmsg('Scrivi una frase di almeno 10 caratteri');
+  const { data, error } = await sb.rpc('propose_phrase', { p_testo: t, p_cat: $('#pc').value, p_by: me.name });
+  if (error) return pmsg('Errore: ' + error.message);
+  if (data === 'ok') $('#pt').value = '';
+  pmsg({ ok: 'Grazie! La tua frase è in attesa di conferma.', duplicata: 'Questa frase esiste già.', bocciata: 'Questa frase non può essere accettata.', piena: 'Ci sono troppe proposte in attesa, riprova più tardi.' }[data] || 'La frase deve avere tra 10 e 300 caratteri.');
+}
+const pmsg = m => { const x = $('#pm'); if (x) x.textContent = m; };
 function join() { const code = $('#cj').value; if (code.length !== 5) return err('Il codice ha 5 caratteri'); enter(code); }
 async function enter(code) {
   const { data: r } = await sb.from('rooms').select().eq('code', code).maybeSingle();
@@ -177,7 +185,10 @@ function render() {
     h = `<div class="hero"><h1>Lie Game</h1><div class="mut">Bugia o verità? Scoprilo dagli amici.</div></div>
     ${me.name ? `<div class="row"><span>Ciao <b>${esc(me.name)}</b></span><button class="s" onclick="me.name='';render()">Cambia nome</button></div>
     <div class="card"><h2>Crea una stanza</h2><div class="mut">Scegli tu il codice di 5 caratteri</div><input id="cc" class="codein" maxlength="5" placeholder="ABC12" oninput="up(this)"><button onclick="create()">Crea stanza</button></div>
-    <div class="card"><h2>Entra in una stanza</h2><input id="cj" class="codein" maxlength="5" placeholder="CODICE" oninput="up(this)"><button class="s" onclick="join()">Entra</button></div>${e}` :
+    <div class="card"><h2>Entra in una stanza</h2><input id="cj" class="codein" maxlength="5" placeholder="CODICE" oninput="up(this)"><button class="s" onclick="join()">Entra</button></div>
+    <div class="card"><h2>Proponi una frase</h2><div class="mut">Una cosa che potresti raccontare come bugia o come verità su di te. Dopo il controllo dell'admin entra nel gioco.</div>
+    <textarea id="pt" rows="3" maxlength="300" placeholder="Es. Una volta ho …"></textarea>
+    <select id="pc"><option value="n">Normale</option><option value="s">Spicy</option></select><button class="s" onclick="propose()">Invia proposta</button><div class="mut" id="pm"></div></div>${e}` :
     `<div class="modal"><div class="card pop"><h2>Benvenuto!</h2><div class="mut">Come ti chiami?</div><input id="nm" maxlength="20" placeholder="Il tuo nome" onkeydown="if(event.key==='Enter')setName()"><button onclick="setName()">Continua</button>${e}</div></div>`}`;
   } else {
     const host = isHost(), ph = room.phase, T = ph === 'turn' || ph === 'reveal';
