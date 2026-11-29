@@ -110,7 +110,7 @@ async function nextTurn() {
   const t = room.turn + 1;
   if (gameLeft() < 60000) return upd({ phase: 'ask' });
   if (t >= room.queue.length) return upd({ phase: 'scores' });
-  const ok = PHRASES.filter(p => p.c === 'n' || room.settings[p.c]);
+  const ok = PHRASES.filter(p => p.c === 'n' ? room.settings.n !== false : p.c === 's' ? !!room.settings.s : false);
   let used = room.used, pool = ok.filter(p => !used.includes(p.id));
   if (!pool.length) { pool = ok; used = []; }
   const ph = pool[Math.random() * pool.length | 0];
@@ -139,6 +139,11 @@ function setting(k, val) { upd({ settings: { ...room.settings, [k]: val } }); }
 const gameLeft = () => room.settings.max_min > 0 && !room.settings.ext && room.started_at ? Date.parse(room.started_at) + room.settings.max_min * 60000 - Date.now() : Infinity;
 async function ext() { await upd({ settings: { ...room.settings, ext: true } }); nextTurn(); }
 const stop = () => upd({ phase: 'final' });
+function togglePhr(k, el) { // almeno una categoria deve restare attiva
+  const S = { ...room.settings, [k]: el.checked };
+  if (S.n === false && !S.s) { el.checked = !el.checked; return; }
+  upd({ settings: S });
+}
 let tt; function toast(m, ms = 12000) { const e = $('#toast'); e.textContent = m; e.style.display = 'block'; clearTimeout(tt); tt = setTimeout(() => e.style.display = 'none', ms); }
 let hostGone = 0;
 function checkHost() { // se l'host è offline da >8s, passa al primo giocatore online (ordine per id)
@@ -167,7 +172,7 @@ const board = () => [...players].sort((a, b) => b.score - a.score).map(p =>
   `<div class="row"><span>${esc(p.name)}</span><b>${p.score}</b></div>`).join('');
 
 function render() {
-  if (document.activeElement && document.activeElement.tagName === 'INPUT' && room) return;
+  if (document.activeElement && document.activeElement.tagName === 'INPUT' && document.activeElement.type !== 'checkbox' && room) return;
   const e = `<div class="err">${esc(msg)}</div>`; let h = '';
   if (!room) {
     h = `<h1>Lie Game</h1><div class="card"><label>Il tuo nome</label><input id="nm" maxlength="20" value="${esc(me.name)}">
@@ -184,9 +189,9 @@ function render() {
         <div class="set">Timer turno (min) <input type="number" min="1" value="${S.turn_sec / 60}" onchange="setting('turn_sec',Math.max(1,+this.value)*60)"></div>
         <div class="set">Tempo max partita <input type="number" min="0" value="${Math.floor(S.max_min / 60)}" onchange="setting('max_min',(+this.value)*60+${S.max_min % 60})"> h
         <input type="number" min="0" max="59" value="${S.max_min % 60}" onchange="setting('max_min',${Math.floor(S.max_min / 60)}*60+(+this.value))"> min <span class="mut">(0 = nessun limite)</span></div>
-        <label><input type="checkbox" ${S.s ? 'checked' : ''} onchange="setting('s',this.checked)">Frasi sconce</label><br>
-        <label><input type="checkbox" ${S.b ? 'checked' : ''} onchange="setting('b',this.checked)">Black humor</label>` :
-        `<div>Timer: ${S.turn_sec / 60} min · Limite partita: ${S.max_min ? Math.floor(S.max_min / 60) + 'h ' + S.max_min % 60 + 'm' : 'nessuno'}<br>Sconce: ${S.s ? 'sì' : 'no'} · Black humor: ${S.b ? 'sì' : 'no'}</div>`}</div>
+        <label><input type="checkbox" ${S.n !== false ? 'checked' : ''} onchange="togglePhr('n',this)">Frasi normali</label><br>
+        <label><input type="checkbox" ${S.s ? 'checked' : ''} onchange="togglePhr('s',this)">Frasi spicy</label>` :
+        `<div>Timer: ${S.turn_sec / 60} min · Limite partita: ${S.max_min ? Math.floor(S.max_min / 60) + 'h ' + S.max_min % 60 + 'm' : 'nessuno'}<br>Frasi normali: ${S.n !== false ? 'sì' : 'no'} · Frasi spicy: ${S.s ? 'sì' : 'no'}</div>`}</div>
       ${host ? `<button onclick="startGame()" ${players.filter(p => online.has(p.id)).length < 2 ? 'disabled' : ''}>Inizia partita</button>` : '<div class="mut">Aspetta che l\'host inizi la partita…</div>'}${e}`;
     } else if (T) {
       const ind = room.indiziato === me.id, V = turnVotes(), el = eligible(), tie = room.tie_ids, over = gameLeft() <= 0;
