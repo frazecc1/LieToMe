@@ -26,6 +26,7 @@ details{margin:10px 0}summary{cursor:pointer;font-weight:700}.f{display:flex;gap
 <script src="config.js"></script>
 <script>
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const ADMIN_EMAIL = 'admin@test.local'; // l'utente creato su Supabase: qui si chiede solo la password
 const $ = s => document.querySelector(s), app = $('#app');
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const norm = s => String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -33,13 +34,12 @@ let tab = 'nuova', reports = [], phrases = [], pmap = {}, q = '', fcat = 'all', 
 
 async function init() { const { data } = await sb.auth.getSession(); data.session ? load() : login(); }
 function login(m = '') {
-  app.innerHTML = `<h1>Admin · Lie Game</h1><div class="card"><input id="em" type="email" placeholder="Email">
-  <input id="pw" type="password" placeholder="Password" onkeydown="if(event.key==='Enter')doLogin()">
+  app.innerHTML = `<h1>Admin · Lie Game</h1><div class="card"><input id="pw" type="password" placeholder="Password" onkeydown="if(event.key==='Enter')doLogin()">
   <button onclick="doLogin()">Accedi</button><div class="err">${m}</div></div>`;
 }
 async function doLogin() {
-  const { error } = await sb.auth.signInWithPassword({ email: $('#em').value.trim(), password: $('#pw').value });
-  error ? login('Email o password errate') : load();
+  const { error } = await sb.auth.signInWithPassword({ email: ADMIN_EMAIL, password: $('#pw').value });
+  error ? login('Password errata') : load();
 }
 async function logout() { await sb.auth.signOut(); login(); }
 
