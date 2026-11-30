@@ -126,12 +126,15 @@ function subscribe(code) {
     .on('broadcast', { event: 'react' }, ({ payload }) => floatEmoji(payload.e))
     .subscribe(s => { if (s === 'SUBSCRIBED') ch.track({ t: Date.now() }); });
 }
+let loadSeq = 0;
 async function load() {
   if (!me.code) return;
+  const my = ++loadSeq;
   const [r, p, v] = await Promise.all([
     sb.from('rooms').select().eq('code', me.code).maybeSingle(),
     sb.from('players').select().eq('room_code', me.code),
     sb.from('votes').select().eq('room_code', me.code)]);
+  if (my !== loadSeq) return; // è partito un caricamento più recente: questo è vecchio
   if (!r.data) return leave();
   room = r.data; players = (p.data || []).sort((a, b) => a.name.localeCompare(b.name)); votes = v.data || [];
   syncMusic(); render();
@@ -143,33 +146,37 @@ async function startGame() {
   const ids = shuffle(players.filter(p => online.has(p.id)).map(p => p.id));
   if (ids.length < 2) return err('Servono almeno 2 giocatori online');
   await sb.from('players').update(RESET).eq('room_code', room.code);
-  await upd({ queue: ids, turn: -1, tie_ids: null, round_no: 1, used: [], started_at: new Date().toISOString(), settings: { ...room.settings, ext: false } });
-  nextTurn();
+  const base = { queue: ids, turn: -1, tie_ids: null, round_no: 1, used: [], started_at: new Date().toISOString(), settings: { ...room.settings, ext: false } };
+  await upd(base);
+  nextTurn(base);
 }
-async function nextTurn() {
-  const t = room.turn + 1;
-  if (gameLeft() < 60000) return upd({ phase: 'ask' });
-  if (t >= room.queue.length) return upd({ phase: 'scores' });
-  const cats = [room.settings.n !== false && 'n', room.settings.s && 's'].filter(Boolean);
-  let used = room.used;
+async function nextTurn(base) {
+  const R = { ...room, ...(base || {}) }; // copia di lavoro: un caricamento in corso non può cambiarla a metà turno
+  const t = R.turn + 1;
+  const rem = R.settings.max_min > 0 && !R.settings.ext && R.started_at ? Date.parse(R.started_at) + R.settings.max_min * 60000 - Date.now() : Infinity;
+  if (rem < 60000) return upd({ phase: 'ask' });
+  if (t >= R.queue.length) return upd({ phase: 'scores' });
+  const cats = [R.settings.n !== false && 'n', R.settings.s && 's'].filter(Boolean);
+  let used = R.used;
   const pick = async n => { // pesca n elenchi; se sono finiti si riparte da capo
     let { data } = await sb.rpc('random_words', { p_cats: cats, p_used: used, p_n: n });
     if (!data || data.length < n) { const r2 = await sb.rpc('random_words', { p_cats: cats, p_used: [], p_n: n }); if (r2.data && r2.data.length > (data || []).length) { data = r2.data; used = []; } }
     return data || [];
   };
-  const mix = !!room.settings.mix, rows = await pick(mix ? 3 + (Math.random() * 3 | 0) : 1);
+  const mix = !!R.settings.mix, rows = await pick(mix ? 3 + (Math.random() * 3 | 0) : 1);
   if (!rows.length) return err('Nessun elenco disponibile: controlla le categorie o aggiungi parole');
   const one = r => { const w = r.testo.split(',').map(x => x.trim()); return w[Math.random() * w.length | 0]; }; // mix caos: una parola da ogni elenco
   const ph = { id: rows[0].id, t: mix ? [...new Set(rows.map(one))].join(', ') : rows[0].testo };
-  await upd({ phase: 'turn', turn: t, turn_id: room.turn_id + 1, indiziato: room.queue[t], phrase: ph.t, phrase_id: ph.id,
-    used: [...used, ...rows.map(r => r.id)], deadline: new Date(Date.now() + room.settings.turn_sec * 1000).toISOString(), lied: null });
+  await upd({ phase: 'turn', turn: t, turn_id: R.turn_id + 1, indiziato: R.queue[t], queue: R.queue, tie_ids: R.tie_ids, round_no: R.round_no, phrase: ph.t, phrase_id: ph.id,
+    used: [...used, ...rows.map(r => r.id)], deadline: new Date(Date.now() + R.settings.turn_sec * 1000).toISOString(), lied: null });
 }
 async function cont() { // dopo il round: vincitore unico o spareggio
   const m = Math.max(...players.map(p => p.score)), L = players.filter(p => p.score === m).map(p => p.id);
   if (L.length === 1) return upd({ phase: 'final' });
   const rest = players.filter(p => !L.includes(p.id) && online.has(p.id)).map(p => p.id);
-  await upd({ round_no: room.round_no + 1, tie_ids: L, queue: rest.length ? [shuffle(rest)[0]] : shuffle(L), turn: -1 });
-  nextTurn();
+  const base = { round_no: room.round_no + 1, tie_ids: L, queue: rest.length ? [shuffle(rest)[0]] : shuffle(L), turn: -1 };
+  await upd(base);
+  nextTurn(base);
 }
 async function newGame() {
   await sb.from('players').update(RESET).eq('room_code', room.code);
@@ -184,7 +191,7 @@ async function report() {
 }
 function setting(k, val) { if (document.activeElement) document.activeElement.blur(); upd({ settings: { ...room.settings, [k]: val } }); }
 const gameLeft = () => room.settings.max_min > 0 && !room.settings.ext && room.started_at ? Date.parse(room.started_at) + room.settings.max_min * 60000 - Date.now() : Infinity;
-async function ext() { await upd({ settings: { ...room.settings, ext: true } }); nextTurn(); }
+async function ext() { const st = { ...room.settings, ext: true }; await upd({ settings: st }); nextTurn({ settings: st }); }
 const stop = () => upd({ phase: 'final' });
 function togglePhr(k, el) { // almeno una categoria deve restare attiva
   const S = { ...room.settings, [k]: el.checked };
