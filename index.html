@@ -17,6 +17,17 @@ html{background:radial-gradient(circle at 20% -10%,#323a85,#1b1f3b 55%) fixed #1
 #ytbox{position:fixed;right:8px;bottom:8px;width:160px;height:90px;border-radius:10px;overflow:hidden;z-index:5;pointer-events:none;display:none;box-shadow:0 2px 12px #0006}
 .tut{font-size:1.15rem;line-height:1.35;margin:8px 0}.words{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
 .word{background:var(--y);color:#1b1f3b;font-weight:800;font-size:1.35rem;padding:8px 14px;border-radius:12px}
+.av{display:inline-flex;width:30px;height:30px;border-radius:50%;align-items:center;justify-content:center;background:#12152b;margin-right:8px;font-size:1.15rem;object-fit:cover;vertical-align:middle;flex:none}
+.emo{display:flex;flex-wrap:wrap;gap:4px}.emo button{padding:4px 8px;font-size:1.3rem}
+.react{display:flex;gap:6px;justify-content:center;margin:8px 0}.react button{font-size:1.5rem;padding:6px 12px}
+#fx{position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:7}
+.fl{position:absolute;bottom:-40px;font-size:2.2rem;animation:rise 2.6s ease-out forwards}
+@keyframes rise{to{transform:translateY(-85vh) rotate(var(--r,0deg));opacity:0}}
+@keyframes pulse{to{transform:scale(1.14)}}@keyframes vig{from{opacity:.35}to{opacity:1}}
+body.tense .timer{color:var(--r);animation:pulse .5s infinite alternate}
+body.tense::after{content:'';position:fixed;inset:0;pointer-events:none;box-shadow:inset 0 0 120px 30px rgba(239,71,111,.55);animation:vig 1s infinite alternate;z-index:4}
+#bgfull{position:fixed;inset:0;background:rgba(0,0,0,.88);z-index:20;display:flex;align-items:center;justify-content:center;flex-direction:column;color:#fff;gap:8px}#bgfull img{max-width:100%;max-height:90%;object-fit:contain}
+.word{text-transform:uppercase}.award{display:flex;gap:10px;align-items:center;padding:6px 0}.award .ic{font-size:2rem}
 h1{font-size:2.4rem;font-weight:800;margin:.2em 0}h2{margin:.2em 0}
 .card{background:var(--card);border-radius:14px;padding:14px;margin:12px 0}
 button,input,textarea,select{font:inherit;border-radius:10px;border:2px solid transparent;padding:10px 14px}
@@ -41,7 +52,9 @@ button.on{outline:3px solid #fff}button:disabled{opacity:.4}
 <div class="card" id="music" style="display:none"><div class="row"><b>🎵 Musica per tutti</b><span class="mut" id="mst">nessuna traccia</span></div>
 <div class="f2"><input id="mu" placeholder="Incolla un link YouTube" onkeydown="if(event.key==='Enter')musicLoad()"><button onclick="musicLoad()">Carica</button></div>
 <div class="f2"><button class="s" onclick="musicToggle()">▶ / ⏸</button><button class="s" id="mmu" onclick="musicMute()">🔊</button><input type="range" id="mvol" min="0" max="100" value="60" oninput="musicVol(this.value)">
-<button id="mgo" onclick="musicGo()" style="display:none">Tocca per ascoltare</button></div></div>
+<button id="mgo" onclick="musicGo()" style="display:none">Tocca per ascoltare</button></div>
+<div class="f2"><button class="s" id="bgb" onclick="bgPick()">🖼 Cambia sfondo</button><button class="s" onclick="bgFull()">⛶ Vedi sfondo</button><button class="s" id="sfxb" onclick="sfxToggle()">🔔 Suoni</button></div></div>
+<input type="file" id="bgf" accept="image/*" hidden onchange="bgUpload(this)"><input type="file" id="avf" accept="image/*" hidden onchange="avPhoto(this)"><div id="fx"></div>
 <div id="app"></div>
 <div id="ytbox"><div id="ytp"></div></div>
 <div id="toast"></div>
@@ -57,6 +70,7 @@ let me = JSON.parse(localStorage.lg || '{}'), room = null, players = [], votes =
 me.id = me.id || crypto.randomUUID();
 const save = () => localStorage.lg = JSON.stringify(me);
 const isHost = () => room && room.host_id === me.id;
+const RESET = { score: 0, n_ok: 0, n_ko: 0, n_fooled: 0, n_told: 0 };
 const pname = id => (players.find(p => p.id === id) || {}).name || '?';
 const upd = async patch => { Object.assign(room, patch); await sb.from('rooms').update(patch).eq('code', room.code); render(); };
 
@@ -71,11 +85,12 @@ async function create() {
   enter(code);
 }
 async function propose() {
-  const t = $('#pt').value.trim(); if (!t) return pmsg('Scrivi una parola');
-  const { data, error } = await sb.rpc('propose_phrase', { p_testo: t, p_cat: $('#pc').value, p_by: me.name });
+  const items = $('#pt').value.split(/[,;]/).map(x => x.trim()).filter(Boolean);
+  if (items.length < 3 || items.length > 5) return pmsg('Servono da 3 a 5 parole separate da virgola');
+  const { data, error } = await sb.rpc('propose_phrase', { p_testo: items.join(', '), p_cat: $('#pc').value, p_by: me.name });
   if (error) return pmsg('Errore: ' + error.message);
   if (data === 'ok') $('#pt').value = '';
-  pmsg({ ok: 'Grazie! La tua parola è in attesa di conferma.', corta: 'Troppo corta.', lunga: 'Troppo lunga.', duplicata: 'Questa parola esiste già.', bocciata: 'Questa parola non può essere accettata.', senza_senso: 'Non sembra una parola vera: riscrivila.', piena: 'Ci sono troppe proposte in attesa, riprova più tardi.' }[data] || 'Qualcosa non ha funzionato, riprova.');
+  pmsg({ ok: 'Grazie! Il tuo elenco è in attesa di conferma.', poche: 'Servono almeno 3 parole.', troppe: 'Al massimo 5 parole.', corta: 'Troppo corto.', lunga: 'Troppo lungo.', errore: 'Ogni parola deve avere da 2 a 30 caratteri.', duplicata: 'Questo elenco esiste già.', bocciata: 'Questo elenco non può essere accettato.', senza_senso: 'Non sembrano parole vere: riscrivi.', piena: 'Ci sono troppe proposte in attesa, riprova più tardi.' }[data] || 'Qualcosa non ha funzionato, riprova.');
 }
 const pmsg = m => { const x = $('#pm'); if (x) x.textContent = m; };
 function join() { const code = $('#cj').value; if (code.length !== 5) return err('Il codice ha 5 caratteri'); enter(code); }
@@ -86,8 +101,8 @@ async function enter(code) {
   if (!r) { me.code = null; save(); return err('Lobby non trovata'); }
   const { data: ps } = await sb.from('players').select().eq('room_code', code);
   const p = ps.find(x => x.id === me.id) || ps.find(x => x.name.toLowerCase() === me.name.toLowerCase());
-  if (p) me.id = p.id;
-  else { if (ps.length >= 10) return err('Lobby piena (max 10)'); await sb.from('players').insert({ room_code: code, id: me.id, name: me.name }); }
+  if (p) { me.id = p.id; if (me.avatar || me.photo) await sb.from('players').update({ avatar: me.avatar || null, photo: me.photo || null }).eq('room_code', code).eq('id', me.id); }
+  else { if (ps.length >= 10) return err('Lobby piena (max 10)'); await sb.from('players').insert({ room_code: code, id: me.id, name: me.name, avatar: me.avatar || null, photo: me.photo || null }); }
   me.code = code; save(); subscribe(code); load();
   sb.rpc('server_now').then(({ data }) => { if (data) offset = Date.parse(data) - Date.now(); });
 }
@@ -103,11 +118,12 @@ function err(m) { msg = m; const x = $('#err'); if (x) x.textContent = m; else r
 function subscribe(code) {
   if (ch) sb.removeChannel(ch);
   const f = (table, col) => ({ event: '*', schema: 'public', table, filter: `${col}=eq.${code}` });
-  ch = sb.channel('lg' + code, { config: { presence: { key: me.id } } })
+  ch = sb.channel('lg' + code, { config: { presence: { key: me.id }, broadcast: { self: true } } })
     .on('postgres_changes', f('rooms', 'code'), load)
     .on('postgres_changes', f('players', 'room_code'), load)
     .on('postgres_changes', f('votes', 'room_code'), load)
     .on('presence', { event: 'sync' }, () => { online = new Set(Object.keys(ch.presenceState())); if (room && room.empty_at && online.has(me.id)) sb.rpc('open_room', { p_code: room.code }); render(); })
+    .on('broadcast', { event: 'react' }, ({ payload }) => floatEmoji(payload.e))
     .subscribe(s => { if (s === 'SUBSCRIBED') ch.track({ t: Date.now() }); });
 }
 async function load() {
@@ -126,7 +142,7 @@ setInterval(load, 5000);
 async function startGame() {
   const ids = shuffle(players.filter(p => online.has(p.id)).map(p => p.id));
   if (ids.length < 2) return err('Servono almeno 2 giocatori online');
-  await sb.from('players').update({ score: 0 }).eq('room_code', room.code);
+  await sb.from('players').update(RESET).eq('room_code', room.code);
   await upd({ queue: ids, turn: -1, tie_ids: null, round_no: 1, used: [], started_at: new Date().toISOString(), settings: { ...room.settings, ext: false } });
   nextTurn();
 }
@@ -135,14 +151,16 @@ async function nextTurn() {
   if (gameLeft() < 60000) return upd({ phase: 'ask' });
   if (t >= room.queue.length) return upd({ phase: 'scores' });
   const cats = [room.settings.n !== false && 'n', room.settings.s && 's'].filter(Boolean);
-  const n = room.settings.words ?? 3;
-  let used = room.used, { data: rows } = await sb.rpc('random_words', { p_cats: cats, p_used: used, p_n: n });
-  if (!rows || rows.length < n) { // parole quasi finite: si riparte da capo
-    const r2 = await sb.rpc('random_words', { p_cats: cats, p_used: [], p_n: n });
-    if (r2.data && r2.data.length > (rows || []).length) { rows = r2.data; used = []; }
-  }
-  if (!rows || !rows.length) return err('Nessuna parola disponibile: controlla le categorie o aggiungi parole');
-  const ph = { id: rows[0].id, t: rows.map(r => r.testo).join('|') };
+  let used = room.used;
+  const pick = async n => { // pesca n elenchi; se sono finiti si riparte da capo
+    let { data } = await sb.rpc('random_words', { p_cats: cats, p_used: used, p_n: n });
+    if (!data || data.length < n) { const r2 = await sb.rpc('random_words', { p_cats: cats, p_used: [], p_n: n }); if (r2.data && r2.data.length > (data || []).length) { data = r2.data; used = []; } }
+    return data || [];
+  };
+  const mix = !!room.settings.mix, rows = await pick(mix ? 3 + (Math.random() * 3 | 0) : 1);
+  if (!rows.length) return err('Nessun elenco disponibile: controlla le categorie o aggiungi parole');
+  const one = r => { const w = r.testo.split(',').map(x => x.trim()); return w[Math.random() * w.length | 0]; }; // mix caos: una parola da ogni elenco
+  const ph = { id: rows[0].id, t: mix ? [...new Set(rows.map(one))].join(', ') : rows[0].testo };
   await upd({ phase: 'turn', turn: t, turn_id: room.turn_id + 1, indiziato: room.queue[t], phrase: ph.t, phrase_id: ph.id,
     used: [...used, ...rows.map(r => r.id)], deadline: new Date(Date.now() + room.settings.turn_sec * 1000).toISOString(), lied: null });
 }
@@ -154,7 +172,7 @@ async function cont() { // dopo il round: vincitore unico o spareggio
   nextTurn();
 }
 async function newGame() {
-  await sb.from('players').update({ score: 0 }).eq('room_code', room.code);
+  await sb.from('players').update(RESET).eq('room_code', room.code);
   await sb.from('votes').delete().eq('room_code', room.code);
   upd({ phase: 'lobby', tie_ids: null, used: [], turn: 0, settings: { ...room.settings, ext: false } });
 }
@@ -162,7 +180,7 @@ const vote = v => sb.from('votes').upsert({ room_code: room.code, turn_id: room.
 const reveal = lied => sb.rpc('reveal', { p_code: room.code, p_lied: lied, p_online: [...online] }).then(load);
 async function report() {
   const note = prompt('Cosa non va in queste parole?'); if (!note) return;
-  await sb.from('reports').insert({ phrase_id: null, phrase: String(room.phrase).split('|').join(', '), note, by: me.name }); alert('Segnalazione inviata');
+  await sb.from('reports').insert({ phrase_id: null, phrase: room.phrase, note, by: me.name }); alert('Segnalazione inviata');
 }
 function setting(k, val) { if (document.activeElement) document.activeElement.blur(); upd({ settings: { ...room.settings, [k]: val } }); }
 const gameLeft = () => room.settings.max_min > 0 && !room.settings.ext && room.started_at ? Date.parse(room.started_at) + room.settings.max_min * 60000 - Date.now() : Infinity;
@@ -233,25 +251,127 @@ function applyBg() { const u = mq.matches ? bg.bg_mobile : bg.bg_desktop; docume
 async function loadBg() { const { data } = await sb.from('site_settings').select(); bg = Object.fromEntries((data || []).map(x => [x.key, x.value])); applyBg(); }
 mq.addEventListener('change', applyBg);
 
+/* ---------- suoni (sintetizzati, nessun file) ---------- */
+let ac = null, sfxOn = localStorage.sfx !== '0';
+function tone(f, d, type = 'sine', g = .08, delay = 0) {
+  if (!sfxOn) return;
+  try {
+    ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume();
+    const o = ac.createOscillator(), v = ac.createGain(), s0 = ac.currentTime + delay;
+    o.type = type; o.frequency.value = f; v.gain.setValueAtTime(g, s0); v.gain.exponentialRampToValueAtTime(.0001, s0 + d);
+    o.connect(v); v.connect(ac.destination); o.start(s0); o.stop(s0 + d);
+  } catch (e) {}
+}
+const sfx = {
+  tick: () => tone(900, .06, 'square', .04),
+  start: () => [440, 660].forEach((f, i) => tone(f, .2, 'triangle', .08, i * .1)),
+  chime: () => [660, 880, 1320].forEach((f, i) => tone(f, .35, 'sine', .09, i * .12)),
+  buzz: () => { tone(180, .35, 'sawtooth', .08); tone(140, .35, 'sawtooth', .08, .1); },
+  pop: () => tone(520 + Math.random() * 300, .12, 'triangle', .06)
+};
+function sfxToggle() { sfxOn = !sfxOn; localStorage.sfx = sfxOn ? '1' : '0'; $('#sfxb').textContent = sfxOn ? '🔔 Suoni' : '🔕 Suoni'; if (sfxOn) sfx.pop(); }
+$('#sfxb').textContent = sfxOn ? '🔔 Suoni' : '🔕 Suoni';
+
+/* ---------- reazioni in tempo reale ---------- */
+const REACTS = ['🤥', '😳', '😂', '🤔', '😱', '👏'];
+const reactBar = () => '<div class="react">' + REACTS.map(e => `<button class="s" onclick="react('${e}')">${e}</button>`).join('') + '</div>';
+let lastReact = 0;
+function react(e) { if (!ch || !REACTS.includes(e) || Date.now() - lastReact < 400) return; lastReact = Date.now(); ch.send({ type: 'broadcast', event: 'react', payload: { e } }); }
+function floatEmoji(e) {
+  if (!REACTS.includes(e)) return;
+  const d = document.createElement('span'); d.className = 'fl'; d.textContent = e; d.style.left = (5 + Math.random() * 85) + '%'; d.style.setProperty('--r', (Math.random() * 40 - 20) + 'deg');
+  $('#fx').appendChild(d); setTimeout(() => d.remove(), 2700); sfx.pop();
+}
+
+/* ---------- immagini: ridimensionamento nel browser ---------- */
+const loadImg = f => new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ko(new Error('immagine non valida')); i.src = URL.createObjectURL(f); });
+function toBlob(img, W, H) { // con H: ritaglia al centro a W×H; senza H: riduce a larghezza massima W
+  const c = document.createElement('canvas'), x = c.getContext('2d');
+  if (H) { c.width = W; c.height = H; const k = Math.max(W / img.width, H / img.height), vw = W / k, vh = H / k; x.drawImage(img, (img.width - vw) / 2, (img.height - vh) / 2, vw, vh, 0, 0, W, H); }
+  else { const k = Math.min(1, W / img.width); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); x.drawImage(img, 0, 0, c.width, c.height); }
+  return new Promise(r => c.toBlob(r, 'image/jpeg', 0.8));
+}
+
+/* ---------- avatar: emoji o foto profilo ---------- */
+const EMOJIS = ['😎', '🤠', '🥸', '🤡', '👻', '🐸', '🦊', '🐙', '🦄', '🐵', '🤖', '👽', '🐼', '🦁', '🍕', '🔥'];
+const hash = s => [...String(s)].reduce((a, c) => a + c.charCodeAt(0), 0);
+const av = p => p.photo ? `<img class="av" src="${esc(p.photo)}">` : `<span class="av">${esc(p.avatar || EMOJIS[hash(p.id) % EMOJIS.length])}</span>`;
+let avOpen = false;
+function avCard(always) {
+  const cur = av({ id: me.id, avatar: me.avatar, photo: me.photo });
+  if (!always && !avOpen) return `<div class="card"><div class="row"><span>${cur}Il tuo avatar</span><button class="s" onclick="avOpen=true;render()">Cambia</button></div></div>`;
+  return `<div class="card"><div class="row"><b>${cur}Il tuo avatar</b>${always ? '' : '<button class="s" onclick="avOpen=false;render()">Chiudi</button>'}</div>
+  <div class="emo">${EMOJIS.map(e => `<button class="s" onclick="setAvatar('${e}')">${e}</button>`).join('')}</div>
+  <button class="s" onclick="$('#avf').click()">📷 Carica una foto</button>${me.photo ? '<button class="s" onclick="setAvatar(null)">Togli la foto</button>' : ''}</div>`;
+}
+function setAvatar(e) { me.avatar = e; me.photo = null; saveAv(); }
+function saveAv() { save(); if (room) sb.from('players').update({ avatar: me.avatar || null, photo: me.photo || null }).eq('room_code', room.code).eq('id', me.id).then(load); else render(); }
+async function avPhoto(inp) {
+  const f = inp.files[0]; inp.value = ''; if (!f) return;
+  try {
+    const blob = await toBlob(await loadImg(f), 128, 128), path = `${me.id}-${Date.now()}.jpg`;
+    const { error } = await sb.storage.from('avatars').upload(path, blob, { contentType: 'image/jpeg' }); if (error) throw error;
+    me.photo = sb.storage.from('avatars').getPublicUrl(path).data.publicUrl; me.avatar = null; saveAv();
+  } catch (e) { toast('Errore foto: ' + (e.message || e), 5000); }
+}
+
+/* ---------- sfondo cambiabile da tutti (ogni 30 secondi) ---------- */
+const bgLeft = () => bg.bg_at ? Math.max(0, Math.ceil(30 - (Date.now() + offset - Date.parse(bg.bg_at)) / 1000)) : 0;
+function bgPick() { if (bgLeft() > 0) return toast(`Aspetta ancora ${bgLeft()} secondi`, 3000); $('#bgf').click(); }
+async function bgUpload(inp) {
+  const f = inp.files[0]; inp.value = ''; if (!f) return;
+  if (bgLeft() > 0) return toast(`Aspetta ancora ${bgLeft()} secondi`, 3000);
+  toast('Carico lo sfondo…', 4000);
+  try {
+    const img = await loadImg(f), ts = Date.now(), up = {};
+    for (const [k, blob] of [['m', await toBlob(img, 720, 1280)], ['d', await toBlob(img, 1920)]]) {
+      const path = `${me.id.slice(0, 8)}-${k}-${ts}.jpg`, { error } = await sb.storage.from('bg').upload(path, blob, { contentType: 'image/jpeg' });
+      if (error) throw error; up[k] = sb.storage.from('bg').getPublicUrl(path).data.publicUrl;
+    }
+    const { data, error } = await sb.rpc('set_background', { p_mobile: up.m, p_desktop: up.d }); if (error) throw error;
+    toast(data === 'ok' ? 'Sfondo cambiato per tutti!' : 'Qualcuno lo ha appena cambiato: riprova tra poco', 4000);
+  } catch (e) { toast('Errore sfondo: ' + (e.message || e), 5000); }
+}
+function bgFull() {
+  const u = bg.bg_desktop || bg.bg_mobile; if (!u) return toast('Nessuno sfondo impostato', 3000);
+  const d = document.createElement('div'); d.id = 'bgfull'; d.onclick = () => d.remove(); d.innerHTML = `<img src="${esc(u)}"><div class="mut">Tocca per chiudere</div>`; document.body.appendChild(d);
+}
+
+/* ---------- premi di fine partita ---------- */
+function awardsHtml() {
+  const P = players, mx = k => Math.max(0, ...P.map(p => p[k] || 0)), who = a => a.map(p => esc(p.name)).join(' e '), A = [];
+  if (mx('n_ok') > 0) A.push(['🕵️', 'Il Detective', who(P.filter(p => p.n_ok === mx('n_ok'))), `${mx('n_ok')} indovinate`]);
+  if (mx('n_fooled') > 0) A.push(['🤥', "Il Bugiardo d'oro", who(P.filter(p => p.n_fooled === mx('n_fooled'))), `${mx('n_fooled')} persone ingannate`]);
+  const T = P.filter(p => p.n_told > 0);
+  if (T.length > 1) { const m = Math.min(...T.map(p => p.n_fooled)); A.push(['📖', 'Il Libro Aperto', who(T.filter(p => p.n_fooled === m)), m === 0 ? 'non ha ingannato nessuno' : `solo ${m} ingannati`]); }
+  if (mx('n_ko') > 0) A.push(['🐑', "L'Ingenuo", who(P.filter(p => p.n_ko === mx('n_ko'))), `${mx('n_ko')} errori`]);
+  return A.length ? `<div class="card"><h2>I premi</h2>${A.map(([i, t, w, d]) => `<div class="award"><span class="ic">${i}</span><div><b>${t}</b><br>${w} <span class="mut">· ${d}</span></div></div>`).join('')}</div>` : '';
+}
+
 /* ---------- viste ---------- */
-const wordsHtml = () => String(room.phrase || '').split('|').map(w => `<span class="word">${esc(w)}</span>`).join('');
+const wordsHtml = () => String(room.phrase || '').split(',').map(w => w.trim()).filter(Boolean).map(w => `<span class="word">${esc(w)}</span>`).join('');
 const eligible = () => players.filter(p => p.id !== room.indiziato && (!room.tie_ids || room.tie_ids.includes(p.id)));
 const turnVotes = () => votes.filter(v => v.turn_id === room.turn_id);
 const left = () => Math.max(0, Math.round((Date.parse(room.deadline) - Date.now()) / 1000));
 const fmt = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 const board = () => [...players].sort((a, b) => b.score - a.score).map(p =>
-  `<div class="row"><span>${esc(p.name)}</span><b>${p.score}</b></div>`).join('');
+  `<div class="row"><span>${av(p)}${esc(p.name)}</span><b>${p.score}</b></div>`).join('');
 
 function render() {
+  if (room) { // suoni: inizio turno e rivelazione
+    if (room.phase === 'turn' && sfxTurn !== room.turn_id) { sfxTurn = room.turn_id; sfx.start(); }
+    if (room.phase === 'reveal' && sfxRev !== room.turn_id) { sfxRev = room.turn_id; room.lied ? sfx.buzz() : sfx.chime(); }
+  }
   const ae = document.activeElement; if (room && ae && ae.closest && ae.closest('#app') && ae.tagName === 'INPUT' && ae.type !== 'checkbox') return; // non cancellare quello che si sta scrivendo
   const e = `<div class="err" id="err">${esc(msg)}</div>`; let h = '';
   if (!room) {
     h = `<div class="hero"><h1>Lie Game</h1><div class="mut">Bugia o verità? Scoprilo dagli amici.</div></div>
     ${me.name ? `<div class="row"><span>Ciao <b>${esc(me.name)}</b></span><button class="s" onclick="me.name='';render()">Cambia nome</button></div>
+    ${avCard(true)}
     <div class="card"><h2>Crea una stanza</h2><div class="mut">Scegli tu il codice di 5 caratteri</div><input id="cc" class="codein" maxlength="5" value="CACCA" placeholder="ABC12" oninput="up(this)"><button onclick="create()">Crea stanza</button></div>
     <div class="card"><h2>Entra in una stanza</h2><input id="cj" class="codein" maxlength="5" value="CACCA" placeholder="CODICE" oninput="up(this)"><button class="s" onclick="join()">Entra</button></div>
-    <div class="card"><h2>Proponi una parola</h2><div class="mut">Una parola o una breve espressione da usare nelle storie</div>
-    <input id="pt" maxlength="40" placeholder="Es. bicicletta">
+    <div class="card"><h2>Proponi un elenco di parole</h2><div class="mut">Da 3 a 5 parole separate da virgola, che stiano bene insieme in una storia (es. scordare, pantofola, casa)</div>
+    <input id="pt" maxlength="120" placeholder="scordare, pantofola, casa">
     <select id="pc"><option value="n">Normale</option><option value="s">Spicy</option></select><button class="s" onclick="propose()">Invia proposta</button><div class="mut" id="pm"></div></div>${e}` :
     `<div class="modal"><div class="card pop"><h2>Benvenuto!</h2><div class="mut">Come ti chiami?</div><input id="nm" maxlength="20" placeholder="Il tuo nome" onkeydown="if(event.key==='Enter')setName()"><button onclick="setName()">Continua</button>${e}</div></div>`}`;
   } else {
@@ -260,28 +380,30 @@ function render() {
     if (ph === 'lobby') {
       const S = room.settings;
       body = `<div class="card"><div class="mut">Codice lobby (condividilo su Discord)</div><div class="code">${room.code}</div></div>
-      <div class="card"><h2>Giocatori</h2>${players.map(p => `<div class="row"><span><i class="dot ${online.has(p.id) ? 'on' : ''}"></i>${esc(p.name)}</span><span class="mut">${p.id === room.host_id ? 'host' : ''}</span></div>`).join('')}</div>
+      <div class="card"><h2>Giocatori</h2>${players.map(p => `<div class="row"><span><i class="dot ${online.has(p.id) ? 'on' : ''}"></i>${av(p)}${esc(p.name)}</span><span class="mut">${p.id === room.host_id ? 'host' : ''}</span></div>`).join('')}</div>
+      ${avCard(false)}
       <div class="card"><h2>Impostazioni</h2>${host ? `
-        <div class="set">Parole per turno <input type="number" min="1" max="6" value="${S.words ?? 3}" onchange="setting('words',Math.min(6,Math.max(1,+this.value||3)))"></div>
-        <div class="set">Timer turno (min) <input type="number" min="1" value="${S.turn_sec / 60}" onchange="setting('turn_sec',Math.max(1,+this.value)*60)"></div>
+                <div class="set">Timer turno (min) <input type="number" min="1" value="${S.turn_sec / 60}" onchange="setting('turn_sec',Math.max(1,+this.value)*60)"></div>
         <div class="set">Tempo max partita <input type="number" min="0" value="${Math.floor(S.max_min / 60)}" onchange="setting('max_min',(+this.value)*60+${S.max_min % 60})"> h
         <input type="number" min="0" max="59" value="${S.max_min % 60}" onchange="setting('max_min',${Math.floor(S.max_min / 60)}*60+(+this.value))"> min <span class="mut">(0 = nessun limite)</span></div>
-        <label><input type="checkbox" ${S.n !== false ? 'checked' : ''} onchange="togglePhr('n',this)">Frasi normali</label><br>
-        <label><input type="checkbox" ${S.s ? 'checked' : ''} onchange="togglePhr('s',this)">Frasi spicy</label>` :
-        `<div>Parole per turno: ${S.words ?? 3}<br>Timer: ${S.turn_sec / 60} min · Limite partita: ${S.max_min ? Math.floor(S.max_min / 60) + 'h ' + S.max_min % 60 + 'm' : 'nessuno'}<br>Frasi normali: ${S.n !== false ? 'sì' : 'no'} · Frasi spicy: ${S.s ? 'sì' : 'no'}</div>`}</div>
+        <label><input type="checkbox" ${S.n !== false ? 'checked' : ''} onchange="togglePhr('n',this)">Parole normali</label><br>
+        <label><input type="checkbox" ${S.s ? 'checked' : ''} onchange="togglePhr('s',this)">Parole spicy</label><br>
+        <label><input type="checkbox" ${S.mix ? 'checked' : ''} onchange="setting('mix',this.checked)">Mix caos: parole prese da elenchi diversi</label>` :
+        `<div>${S.mix ? 'Mix caos attivo<br>' : ''}Timer: ${S.turn_sec / 60} min · Limite partita: ${S.max_min ? Math.floor(S.max_min / 60) + 'h ' + S.max_min % 60 + 'm' : 'nessuno'}<br>Parole normali: ${S.n !== false ? 'sì' : 'no'} · Parole spicy: ${S.s ? 'sì' : 'no'}</div>`}</div>
       ${host ? `<button onclick="startGame()" ${players.filter(p => online.has(p.id)).length < 2 ? 'disabled' : ''}>Inizia partita</button>` : '<div class="mut">Aspetta che l\'host inizi la partita…</div>'}${e}`;
     } else if (T) {
       const ind = room.indiziato === me.id, V = turnVotes(), el = eligible(), tie = room.tie_ids, over = gameLeft() <= 0;
       const mine = (V.find(v => v.voter === me.id) || {}).vote, canVote = !ind && el.some(p => p.id === me.id);
       const on = el.filter(p => online.has(p.id) || V.some(v => v.voter === p.id));
       const all = on.length > 0 && on.every(p => V.some(v => v.voter === p.id));
-      const vl = el.map(p => { const v = (V.find(x => x.voter === p.id) || {}).vote; return `<div class="row"><span>${esc(p.name)}</span><b class="${v === 'bugia' ? 'b' : 'v'}">${v ? (v === 'bugia' ? 'Bugia' : 'Verità') : '…'}</b></div>`; }).join('');
+      const vl = el.map(p => { const v = (V.find(x => x.voter === p.id) || {}).vote; return `<div class="row"><span>${av(p)}${esc(p.name)}</span><b class="${v === 'bugia' ? 'b' : 'v'}">${v ? (v === 'bugia' ? 'Bugia' : 'Verità') : '…'}</b></div>`; }).join('');
       if (ph === 'turn') {
         tu = left() <= 0; w3 = left() <= 30;
         body = `<div class="card">${tie ? '<div class="mut">Spareggio</div>' : ''}${ind
           ? `<h2>Sei l'INDIZIATO</h2><div class="tut"><b>NON FARTI BECCARE!</b> raccontaci un tuo <b>VERO SEGRETO</b> oppure raccontaci una bugia usando queste parole qui sotto:</div><div class="words">${wordsHtml()}</div><div class="mut">Gli altri possono farti domande.</div><button class="s" onclick="report()">Segnala parole</button>`
           : `<h2>Ascolta bene ${esc(pname(room.indiziato))}</h2>`}
           <div class="timer" id="t">${fmt(left())}</div></div>
+        ${reactBar()}
         <div class="card"><h2>Voti</h2>${canVote && !mine && w3 ? `<div class="warn">${left() <= 0 ? 'Tempo scaduto: vota subito!' : 'Attenzione: allo scadere del tempo devi aver già votato!'}</div>` : ''}${vl || '<div class="mut">Nessun votante</div>'}
         ${canVote ? `<button class="r ${mine === 'bugia' ? 'on' : ''}" onclick="vote('bugia')">Bugia</button><button class="g ${mine === 'verita' ? 'on' : ''}" onclick="vote('verita')">Verità</button>` : ''}
         ${!ind && !canVote ? '<div class="mut">Spareggio: votano solo gli spareggianti</div>' : ''}</div>
@@ -294,7 +416,7 @@ function render() {
         body = `<div class="card"><h2>${esc(pname(room.indiziato))} ha ${lied ? '<span class="b">mentito</span>' : '<span class="v">detto la verità</span>'}</h2>
         <div class="words">${wordsHtml()}</div><button class="s" onclick="report()">Segnala parole</button></div>
         <div class="card">${el.filter(p => online.has(p.id) || V.some(v => v.voter === p.id)).map(p => { const v = (V.find(x => x.voter === p.id) || {}).vote; const ok = v === ans;
-          return `<div class="row"><span>${esc(p.name)}</span><b class="${ok ? 'v' : 'b'}">${ok ? '+2' : '−1'}</b></div>`; }).join('')}</div>
+          return `<div class="row"><span>${av(p)}${esc(p.name)}</span><b class="${ok ? 'v' : 'b'}">${ok ? '+2' : '−1'}</b></div>`; }).join('')}</div>
         <div class="card"><h2>Punteggi</h2>${board()}</div>
         ${host || ind ? '<button onclick="nextTurn()">Avanti</button>' : '<div class="mut">Aspetta il prossimo turno…</div>'}`;
       }
@@ -307,23 +429,28 @@ function render() {
       ${host ? '<button onclick="cont()">Continua</button>' : '<div class="mut">Aspetta l\'host…</div>'}`;
     } else if (ph === 'final') {
       const m = Math.max(...players.map(p => p.score)), W = players.filter(p => p.score === m).map(p => esc(p.name)).join(' e ');
-      body = `<div class="card"><h2>Vince ${W}!</h2>${board()}</div>${host ? '<button onclick="newGame()">Nuova partita</button>' : ''}`;
+      body = `<div class="card"><h2>Vince ${W}!</h2>${board()}</div>${awardsHtml()}${host ? '<button onclick="newGame()">Nuova partita</button>' : ''}`;
     }
     h = `<div class="row"><b>Lobby ${room.code}</b><span class="mut">${esc(me.name)}</span></div>${body}
     <button class="s" onclick="leave()">Esci</button>`;
   }
   app.innerHTML = h; if (!me.name) setTimeout(() => { const n = $('#nm'); if (n) n.focus(); }, 50);
 }
-let w3 = false;
+let w3 = false, lastTick = -1, sfxTurn = -1, sfxRev = -1;
 setInterval(() => {
   checkHost(); alerts();
-  const t = $('#t'); if (!t || !room || room.phase !== 'turn') return;
-  t.textContent = fmt(left());
-  if (left() <= 30 && !w3) { w3 = true; render(); }
-  if (left() <= 0 && !tu) { tu = true; render(); }
+  const bb = $('#bgb'); if (bb) { const l = room ? bgLeft() : 0; bb.textContent = l > 0 ? `🖼 Cambia sfondo (${l}s)` : '🖼 Cambia sfondo'; bb.disabled = l > 0; }
+  const t = $('#t');
+  if (!t || !room || room.phase !== 'turn') { document.body.classList.remove('tense'); return; }
+  const l = left(); t.textContent = fmt(l);
+  const tense = l > 0 && l <= 10; document.body.classList.toggle('tense', tense); // ultimi 10 secondi: schermo che pulsa + tic-tac
+  if (tense && l !== lastTick) { lastTick = l; sfx.tick(); }
+  if (l <= 30 && !w3) { w3 = true; render(); }
+  if (l <= 0 && !tu) { tu = true; render(); }
 }, 1000);
 
 render(); loadBg();
+sb.channel('site').on('postgres_changes', { event: '*', schema: 'public', table: 'site_settings' }, loadBg).subscribe();
 if (me.code && me.name) enter(me.code);
 </script>
 </body>

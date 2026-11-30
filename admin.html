@@ -8,7 +8,8 @@
 <style>
 :root{--bg:#1b1f3b;--card:#262b52;--ink:#f3f1ea;--mut:#9aa0c9;--y:#ffd23f;--r:#ef476f;--g:#2ec4b6}
 *{box-sizing:border-box}
-body{margin:auto;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans-serif;padding:16px;max-width:760px}
+html{background:#1b1f3b;min-height:100%}
+body{margin:auto;background:transparent;color:var(--ink);font:16px/1.4 system-ui,sans-serif;padding:16px;max-width:760px}
 .card{background:var(--card);border-radius:14px;padding:12px;margin:10px 0}
 button,input,textarea,select{font:inherit;border-radius:10px;border:2px solid transparent;padding:8px 12px}
 input,textarea,select{background:#12152b;color:var(--ink);border-color:#3a4075;width:100%;margin:4px 0}
@@ -37,7 +38,12 @@ let reports = [], phrases = [], pmap = {}, props = [], kws = [], rules = {}, sit
 let q = '', fcat = 'all', fst = 'all', shown = 50, pst = 'attesa', rst = 'nuova', editR = null, editP = null, editQ = null;
 const go = k => { tab = k; location.hash = k; render(); };
 
-async function init() { const { data } = await sb.auth.getSession(); data.session ? load() : login(); }
+async function loadBg() { // stesso sfondo del gioco (versione telefono o computer)
+  const { data } = await sb.from('site_settings').select(), b = Object.fromEntries((data || []).map(x => [x.key, x.value]));
+  const u = matchMedia('(max-width:700px)').matches ? b.bg_mobile : b.bg_desktop;
+  document.documentElement.style.background = u ? `linear-gradient(rgba(20,23,48,.6),rgba(20,23,48,.6)), url(${u}) center/cover no-repeat fixed #1b1f3b` : '';
+}
+async function init() { loadBg(); const { data } = await sb.auth.getSession(); data.session ? load() : login(); }
 function login(m = '') {
   app.innerHTML = `<h1>Admin · Lie Game</h1><div class="card"><input id="pw" type="password" placeholder="Password" onkeydown="if(event.key==='Enter')doLogin()">
   <button onclick="doLogin()">Accedi</button><div class="err">${m}</div></div>`;
@@ -80,8 +86,10 @@ async function savePhrase(id, rid) {
   editP = editR = null; load();
 }
 async function addPhrase() {
-  const testo = $('#nt').value.trim(); if (!testo) return;
-  if (phrases.some(p => norm(p.testo) === norm(testo))) return alert('Questa parola esiste già');
+  const items = $('#nt').value.split(',').map(x => x.trim()).filter(Boolean); if (!items.length) return;
+  if (items.length < 3 || items.length > 5) return alert('Servono da 3 a 5 parole separate da virgola');
+  const testo = items.join(', ').toUpperCase();
+  if (phrases.some(p => norm(p.testo) === norm(testo))) return alert('Questo elenco esiste già');
   await run(sb.from('phrases').insert({ testo, cat: $('#nc').value }));
 }
 async function importRows(rows) {
@@ -137,8 +145,9 @@ async function addKw() {
 }
 const delKw = id => run(sb.from('keywords').delete().eq('id', id));
 async function saveRules() {
-  const rows = [['min_len', '#r1'], ['max_len', '#r2'], ['min_words', '#r3']].map(([key, sel]) => ({ key, val: Math.max(1, parseInt($(sel).value) || 1) }));
+  const rows = [['min_len', '#r1'], ['max_len', '#r2'], ['min_words', '#r3'], ['max_words', '#r4']].map(([key, sel]) => ({ key, val: Math.max(1, parseInt($(sel).value) || 1) }));
   if (rows[0].val > rows[1].val) return alert('Il minimo di caratteri non può superare il massimo');
+  if (rows[2].val > rows[3].val) return alert('Il minimo di parole non può superare il massimo');
   const { error } = await sb.from('rules').upsert(rows); if (error) return alert('Errore: ' + error.message); load();
 }
 
@@ -180,11 +189,11 @@ async function removeBg() {
 /* ---- viste ---- */
 function render() {
   const pend = props.filter(p => p.status === 'attesa'), boc = props.filter(p => p.status === 'bocciata'), nrep = reports.filter(r => r.status === 'nuova').length;
-  const L = { frasi: `Parole (${phrases.length})`, proposte: `Proposte (${pend.length})`, parole: 'Parole bloccanti', segnalazioni: `Segnalazioni (${nrep})`, aspetto: 'Sfondo' };
+  const L = { frasi: `Elenchi (${phrases.length})`, proposte: `Proposte (${pend.length})`, parole: 'Parole bloccanti', segnalazioni: `Segnalazioni (${nrep})`, aspetto: 'Sfondo' };
   const tabs = PAGES.map(k => `<button class="${tab === k ? '' : 's'}" onclick="go('${k}')">${L[k]}</button>`).join('');
   let body = '';
   if (tab === 'frasi') {
-    body = `<div class="card"><b>Nuova parola</b><input id="nt" maxlength="40" placeholder="Scrivi la parola…" onkeydown="if(event.key==='Enter')addPhrase()">
+    body = `<div class="card"><b>Nuovo elenco di parole</b><input id="nt" maxlength="120" placeholder="da 3 a 5 parole, separate da virgola" onkeydown="if(event.key==='Enter')addPhrase()">
       <div class="f"><select id="nc"><option value="n">Normale</option><option value="s">Spicy</option></select><button onclick="addPhrase()">Aggiungi</button></div></div>
       <details><summary>Importa parole da file</summary><div class="card"><div class="mut">File .txt con una parola per riga (anche numerata, "1. parola"), nella categoria:</div>
         <div class="f"><select id="ic"><option value="n">Normali</option><option value="s">Spicy</option></select><input type="file" accept=".txt" onchange="importTxt(this)"></div></div></details>
@@ -201,14 +210,15 @@ function render() {
     const chips = k => kws.filter(w => w.kind === k).map(w => `<span class="chip">${esc(w.word)}<button class="s" onclick="delKw(${w.id})">×</button></span>`).join('') || '<span class="mut">nessuna</span>';
     body = `<div class="card"><b>Controlli automatici sulle proposte</b>
       <div class="mut">Una proposta fuori da questi limiti viene rifiutata subito. Quelle senza senso (caratteri a caso, tasti premuti a caso, parole ripetute, troppe consonanti di fila) finiscono tra le bocciate.</div>
-      <div class="f"><label class="mut">Caratteri minimi<input id="r1" type="number" min="1" value="${rules.min_len ?? 20}"></label>
-      <label class="mut">Caratteri massimi<input id="r2" type="number" min="1" value="${rules.max_len ?? 250}"></label>
-      <label class="mut">Parole minime<input id="r3" type="number" min="1" value="${rules.min_words ?? 4}"></label></div><button onclick="saveRules()">Salva limiti</button></div>
+      <div class="f"><label class="mut">Caratteri minimi (intero elenco)<input id="r1" type="number" min="1" value="${rules.min_len ?? 8}"></label>
+      <label class="mut">Caratteri massimi<input id="r2" type="number" min="1" value="${rules.max_len ?? 120}"></label>
+      <label class="mut">Parole minime per elenco<input id="r3" type="number" min="1" value="${rules.min_words ?? 3}"></label>
+      <label class="mut">Parole massime per elenco<input id="r4" type="number" min="1" value="${rules.max_words ?? 5}"></label></div><button onclick="saveRules()">Salva limiti</button></div>
       <div class="card"><div class="mut">Parola intera, senza distinzione tra maiuscole e minuscole (gli accenti devono coincidere). Metti * in fondo per includere le varianti: drog* trova droga, droghe, drogato.</div>
       <div class="f"><input id="kw" placeholder="parola" onkeydown="if(event.key==='Enter')addKw()"><select id="kk"><option value="block">Boccia la frase</option><option value="spicy">Mette in spicy</option></select><button onclick="addKw()">Aggiungi</button></div></div>
       <div class="card"><b>Parole bloccanti</b><div>${chips('block')}</div></div><div class="card"><b>Parole che mettono in spicy</b><div>${chips('spicy')}</div></div>`;
   } else if (tab === 'aspetto') {
-    body = `<div class="card"><b>Sfondo del sito</b><div class="mut">Scegli un'immagine (meglio se larga almeno 1920 px). Il sito crea da solo due versioni leggere, una per i telefoni e una per i computer, e mostra quella giusta a ogni giocatore.</div>
+    body = `<div class="card"><b>Sfondo del sito</b><div class="mut">Anche i giocatori possono cambiare lo sfondo durante la partita (al massimo ogni 30 secondi): vale sempre l'ultimo caricato, da te o da loro. Scegli un'immagine (meglio se larga almeno 1920 px). Il sito crea da solo due versioni leggere, una per i telefoni e una per i computer, e mostra quella giusta a ogni giocatore.</div>
       <input id="bgf" type="file" accept="image/*"><button onclick="uploadBg()">Carica sfondo</button>${site.bg_mobile || site.bg_desktop ? '<button class="r" onclick="removeBg()">Rimuovi sfondo</button>' : ''}<div class="err" id="bgm"></div></div>
       ${site.bg_desktop ? `<div class="card"><div class="mut">Versione computer</div><img src="${esc(site.bg_desktop)}" style="max-width:100%;border-radius:8px"></div>` : ''}
       ${site.bg_mobile ? `<div class="card"><div class="mut">Versione telefono</div><img src="${esc(site.bg_mobile)}" style="max-height:320px;max-width:100%;border-radius:8px"></div>` : ''}`;
@@ -231,7 +241,7 @@ function render() {
 function renderList() {
   const words = norm(q).split(/\s+/).filter(Boolean);
   const res = phrases.filter(p => (fcat === 'all' || p.cat === fcat) && (fst === 'all' || (fst === 'on') === p.active) && words.every(w => norm(p.testo).includes(w)));
-  $('#list').innerHTML = `<div class="mut">${res.length} parole trovate (${phrases.filter(p => p.active).length} attive su ${phrases.length})</div>` + res.slice(0, shown).map(p => {
+  $('#list').innerHTML = `<div class="mut">${res.length} elenchi trovati (${phrases.filter(p => p.active).length} attive su ${phrases.length})</div>` + res.slice(0, shown).map(p => {
     const isEd = editP === p.id;
     return `<div class="card"><div class="mut">#${p.id} <span class="tag ${p.cat}">${p.cat === 's' ? 'spicy' : 'normale'}</span> ${p.active ? '' : '<span class="b">DISATTIVATA</span>'}</div>
     ${isEd ? `<textarea id="tx" rows="3">${esc(p.testo)}</textarea><button onclick="savePhrase(${p.id},0)">Salva</button><button class="s" onclick="editP=null;renderList()">Annulla</button>`
