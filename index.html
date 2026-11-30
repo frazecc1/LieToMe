@@ -164,7 +164,7 @@ async function report() {
   const note = prompt('Cosa non va in queste parole?'); if (!note) return;
   await sb.from('reports').insert({ phrase_id: null, phrase: String(room.phrase).split('|').join(', '), note, by: me.name }); alert('Segnalazione inviata');
 }
-function setting(k, val) { upd({ settings: { ...room.settings, [k]: val } }); }
+function setting(k, val) { if (document.activeElement) document.activeElement.blur(); upd({ settings: { ...room.settings, [k]: val } }); }
 const gameLeft = () => room.settings.max_min > 0 && !room.settings.ext && room.started_at ? Date.parse(room.started_at) + room.settings.max_min * 60000 - Date.now() : Infinity;
 async function ext() { await upd({ settings: { ...room.settings, ext: true } }); nextTurn(); }
 const stop = () => upd({ phase: 'final' });
@@ -243,7 +243,7 @@ const board = () => [...players].sort((a, b) => b.score - a.score).map(p =>
   `<div class="row"><span>${esc(p.name)}</span><b>${p.score}</b></div>`).join('');
 
 function render() {
-  if (document.activeElement && document.activeElement.tagName === 'INPUT' && document.activeElement.type !== 'checkbox' && room) return;
+  const ae = document.activeElement; if (room && ae && ae.closest && ae.closest('#app') && ae.tagName === 'INPUT' && ae.type !== 'checkbox') return; // non cancellare quello che si sta scrivendo
   const e = `<div class="err" id="err">${esc(msg)}</div>`; let h = '';
   if (!room) {
     h = `<div class="hero"><h1>Lie Game</h1><div class="mut">Bugia o verità? Scoprilo dagli amici.</div></div>
