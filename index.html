@@ -13,6 +13,10 @@ html{background:radial-gradient(circle at 20% -10%,#323a85,#1b1f3b 55%) fixed #1
 .hero{text-align:center;margin:18px 0 10px}.hero h1{font-size:3.2rem;margin:0;color:var(--y);letter-spacing:-.02em}
 .codein{text-align:center;font-size:1.6rem;font-weight:800;letter-spacing:.3em;text-transform:uppercase}
 .modal{position:fixed;inset:0;background:rgba(10,12,30,.82);display:flex;align-items:center;justify-content:center;padding:16px;z-index:8}.pop{width:100%;max-width:380px;text-align:center}
+#music{margin:12px 0}.f2{display:flex;gap:8px;align-items:center}.f2 input{flex:1;margin:0}
+#ytbox{position:fixed;right:8px;bottom:8px;width:160px;height:90px;border-radius:10px;overflow:hidden;z-index:5;pointer-events:none;display:none;box-shadow:0 2px 12px #0006}
+.tut{font-size:1.15rem;line-height:1.35;margin:8px 0}.words{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.word{background:var(--y);color:#1b1f3b;font-weight:800;font-size:1.35rem;padding:8px 14px;border-radius:12px}
 h1{font-size:2.4rem;font-weight:800;margin:.2em 0}h2{margin:.2em 0}
 .card{background:var(--card);border-radius:14px;padding:14px;margin:12px 0}
 button,input,textarea,select{font:inherit;border-radius:10px;border:2px solid transparent;padding:10px 14px}
@@ -34,7 +38,12 @@ button.on{outline:3px solid #fff}button:disabled{opacity:.4}
 </style>
 </head>
 <body>
+<div class="card" id="music" style="display:none"><div class="row"><b>🎵 Musica per tutti</b><span class="mut" id="mst">nessuna traccia</span></div>
+<div class="f2"><input id="mu" placeholder="Incolla un link YouTube" onkeydown="if(event.key==='Enter')musicLoad()"><button onclick="musicLoad()">Carica</button></div>
+<div class="f2"><button class="s" onclick="musicToggle()">▶ / ⏸</button><button class="s" id="mmu" onclick="musicMute()">🔊</button><input type="range" id="mvol" min="0" max="100" value="60" oninput="musicVol(this.value)">
+<button id="mgo" onclick="musicGo()" style="display:none">Tocca per ascoltare</button></div></div>
 <div id="app"></div>
+<div id="ytbox"><div id="ytp"></div></div>
 <div id="toast"></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="config.js"></script>
@@ -56,20 +65,23 @@ const up = el => el.value = el.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
 function setName() { const n = $('#nm').value.trim(); if (!n) return err('Scrivi il tuo nome'); me.name = n; save(); msg = ''; render(); }
 async function create() {
   const code = $('#cc').value; if (code.length !== 5) return err('Il codice deve avere 5 caratteri (lettere o numeri)');
-  const { error } = await sb.from('rooms').insert({ code, host_id: me.id });
-  if (error) return err(error.code === '23505' ? 'Codice già in uso, scegline un altro' : 'Errore: ' + error.message);
+  const { data, error } = await sb.rpc('create_room', { p_code: code, p_host: me.id });
+  if (error) return err('Errore: ' + error.message);
+  if (!data) return err('Esiste già una stanza con questo codice: usa "Entra" oppure scegline un altro');
   enter(code);
 }
 async function propose() {
-  const t = $('#pt').value.trim(); if (!t) return pmsg('Scrivi una frase');
+  const t = $('#pt').value.trim(); if (!t) return pmsg('Scrivi una parola');
   const { data, error } = await sb.rpc('propose_phrase', { p_testo: t, p_cat: $('#pc').value, p_by: me.name });
   if (error) return pmsg('Errore: ' + error.message);
   if (data === 'ok') $('#pt').value = '';
-  pmsg({ ok: 'Grazie! La tua frase è in attesa di conferma.', corta: 'La frase è troppo corta.', lunga: 'La frase è troppo lunga.', duplicata: 'Questa frase esiste già.', bocciata: 'Questa frase non può essere accettata.', senza_senso: 'La frase non sembra avere senso: riscrivila.', piena: 'Ci sono troppe proposte in attesa, riprova più tardi.' }[data] || 'Qualcosa non ha funzionato, riprova.');
+  pmsg({ ok: 'Grazie! La tua parola è in attesa di conferma.', corta: 'Troppo corta.', lunga: 'Troppo lunga.', duplicata: 'Questa parola esiste già.', bocciata: 'Questa parola non può essere accettata.', senza_senso: 'Non sembra una parola vera: riscrivila.', piena: 'Ci sono troppe proposte in attesa, riprova più tardi.' }[data] || 'Qualcosa non ha funzionato, riprova.');
 }
 const pmsg = m => { const x = $('#pm'); if (x) x.textContent = m; };
 function join() { const code = $('#cj').value; if (code.length !== 5) return err('Il codice ha 5 caratteri'); enter(code); }
 async function enter(code) {
+  const { data: open } = await sb.rpc('open_room', { p_code: code }); // chiude le stanze vuote scadute e annulla la chiusura di questa
+  if (open === false) { me.code = null; save(); return err('Lobby non trovata'); }
   const { data: r } = await sb.from('rooms').select().eq('code', code).maybeSingle();
   if (!r) { me.code = null; save(); return err('Lobby non trovata'); }
   const { data: ps } = await sb.from('players').select().eq('room_code', code);
@@ -77,8 +89,14 @@ async function enter(code) {
   if (p) me.id = p.id;
   else { if (ps.length >= 10) return err('Lobby piena (max 10)'); await sb.from('players').insert({ room_code: code, id: me.id, name: me.name }); }
   me.code = code; save(); subscribe(code); load();
+  sb.rpc('server_now').then(({ data }) => { if (data) offset = Date.parse(data) - Date.now(); });
 }
-function leave() { if (ch) sb.removeChannel(ch); ch = null; room = null; me.code = null; save(); render(); }
+function markEmpty() { // se sono l'ultimo rimasto, la stanza si chiude tra 5 secondi se nessuno rientra
+  if (!room || online.size > 1) return;
+  fetch(`${SUPABASE_URL}/rest/v1/rpc/mark_empty`, { method: 'POST', keepalive: true, headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + SUPABASE_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ p_code: room.code }) });
+}
+addEventListener('pagehide', markEmpty);
+function leave() { markEmpty(); if (ch) sb.removeChannel(ch); ch = null; room = null; online = new Set(); me.code = null; save(); syncMusic(); render(); }
 function err(m) { msg = m; const x = $('#err'); if (x) x.textContent = m; else render(); setTimeout(() => { if (msg === m) { msg = ''; const y = $('#err'); if (y) y.textContent = ''; } }, 4000); }
 
 /* ---------- realtime ---------- */
@@ -89,7 +107,7 @@ function subscribe(code) {
     .on('postgres_changes', f('rooms', 'code'), load)
     .on('postgres_changes', f('players', 'room_code'), load)
     .on('postgres_changes', f('votes', 'room_code'), load)
-    .on('presence', { event: 'sync' }, () => { online = new Set(Object.keys(ch.presenceState())); render(); })
+    .on('presence', { event: 'sync' }, () => { online = new Set(Object.keys(ch.presenceState())); if (room && room.empty_at && online.has(me.id)) sb.rpc('open_room', { p_code: room.code }); render(); })
     .subscribe(s => { if (s === 'SUBSCRIBED') ch.track({ t: Date.now() }); });
 }
 async function load() {
@@ -100,7 +118,7 @@ async function load() {
     sb.from('votes').select().eq('room_code', me.code)]);
   if (!r.data) return leave();
   room = r.data; players = (p.data || []).sort((a, b) => a.name.localeCompare(b.name)); votes = v.data || [];
-  render();
+  syncMusic(); render();
 }
 setInterval(load, 5000);
 
@@ -117,12 +135,16 @@ async function nextTurn() {
   if (gameLeft() < 60000) return upd({ phase: 'ask' });
   if (t >= room.queue.length) return upd({ phase: 'scores' });
   const cats = [room.settings.n !== false && 'n', room.settings.s && 's'].filter(Boolean);
-  let used = room.used, { data: rows } = await sb.rpc('random_phrase', { p_cats: cats, p_used: used });
-  if (!rows || !rows.length) { used = []; ({ data: rows } = await sb.rpc('random_phrase', { p_cats: cats, p_used: [] })); }
-  if (!rows || !rows.length) return err('Nessuna frase disponibile: controlla le categorie o importa le frasi');
-  const ph = { id: rows[0].id, t: rows[0].testo };
+  const n = room.settings.words ?? 3;
+  let used = room.used, { data: rows } = await sb.rpc('random_words', { p_cats: cats, p_used: used, p_n: n });
+  if (!rows || rows.length < n) { // parole quasi finite: si riparte da capo
+    const r2 = await sb.rpc('random_words', { p_cats: cats, p_used: [], p_n: n });
+    if (r2.data && r2.data.length > (rows || []).length) { rows = r2.data; used = []; }
+  }
+  if (!rows || !rows.length) return err('Nessuna parola disponibile: controlla le categorie o aggiungi parole');
+  const ph = { id: rows[0].id, t: rows.map(r => r.testo).join('|') };
   await upd({ phase: 'turn', turn: t, turn_id: room.turn_id + 1, indiziato: room.queue[t], phrase: ph.t, phrase_id: ph.id,
-    used: [...used, ph.id], deadline: new Date(Date.now() + room.settings.turn_sec * 1000).toISOString(), lied: null });
+    used: [...used, ...rows.map(r => r.id)], deadline: new Date(Date.now() + room.settings.turn_sec * 1000).toISOString(), lied: null });
 }
 async function cont() { // dopo il round: vincitore unico o spareggio
   const m = Math.max(...players.map(p => p.score)), L = players.filter(p => p.score === m).map(p => p.id);
@@ -139,8 +161,8 @@ async function newGame() {
 const vote = v => sb.from('votes').upsert({ room_code: room.code, turn_id: room.turn_id, voter: me.id, vote: v }, { onConflict: 'room_code,turn_id,voter' }).then(load);
 const reveal = lied => sb.rpc('reveal', { p_code: room.code, p_lied: lied, p_online: [...online] }).then(load);
 async function report() {
-  const note = prompt('Cosa non va in questa frase?'); if (!note) return;
-  await sb.from('reports').insert({ phrase_id: room.phrase_id, phrase: room.phrase, note, by: me.name }); alert('Segnalazione inviata');
+  const note = prompt('Cosa non va in queste parole?'); if (!note) return;
+  await sb.from('reports').insert({ phrase_id: null, phrase: String(room.phrase).split('|').join(', '), note, by: me.name }); alert('Segnalazione inviata');
 }
 function setting(k, val) { upd({ settings: { ...room.settings, [k]: val } }); }
 const gameLeft = () => room.settings.max_min > 0 && !room.settings.ext && room.started_at ? Date.parse(room.started_at) + room.settings.max_min * 60000 - Date.now() : Infinity;
@@ -170,7 +192,49 @@ function alerts() { // avvisi tempo massimo: 15, 7, 2 minuti, poi fine tempo
   if (r <= 0 && !shownA.has(0)) { shownA.add(0); toast('Tempo di gioco finito: chiudete questo turno, tutti devono aver votato', 20000); render(); }
 }
 
+/* ---------- musica condivisa (YouTube) ---------- */
+let yt = null, ytOk = false, curId = null, sig = '', offset = 0, vol = 60, muted = false;
+const ytId = u => { const m = String(u).match(/(?:youtu\.be\/|v=|\/shorts\/|\/embed\/|\/live\/)([\w-]{11})/); return m ? m[1] : /^[\w-]{11}$/.test(String(u).trim()) ? String(u).trim() : null; };
+const mpos = () => room.music_playing ? room.music_pos + (Date.now() + offset - Date.parse(room.music_at)) / 1000 : room.music_pos;
+function loadYT() {
+  if (window.YT && YT.Player) return initYT();
+  if (!document.getElementById('ytapi')) { const t = document.createElement('script'); t.id = 'ytapi'; t.src = 'https://www.youtube.com/iframe_api'; document.head.appendChild(t); }
+  window.onYouTubeIframeAPIReady = initYT;
+}
+function initYT() {
+  if (yt) return;
+  yt = new YT.Player('ytp', { width: 160, height: 90, playerVars: { controls: 0, disablekb: 1, playsinline: 1, rel: 0 },
+    events: { onReady: () => { ytOk = true; yt.setVolume(vol); if (muted) yt.mute(); syncMusic(true); }, onStateChange: e => { if (e.data === 1) $('#mgo').style.display = 'none'; } } });
+}
+function syncMusic(force) {
+  $('#music').style.display = room ? 'block' : 'none';
+  if (!room || !room.music_id) { $('#ytbox').style.display = 'none'; if (ytOk) yt.pauseVideo(); $('#mst').textContent = 'nessuna traccia'; curId = null; sig = ''; return; }
+  $('#ytbox').style.display = 'block';
+  const sg = [room.music_id, room.music_playing, room.music_pos, room.music_at].join('|'); if (sg === sig && !force) return; sig = sg;
+  $('#mst').textContent = room.music_playing ? 'in riproduzione' : 'in pausa';
+  if (!ytOk) return loadYT();
+  const pos = Math.max(0, mpos());
+  if (curId !== room.music_id) { curId = room.music_id; room.music_playing ? yt.loadVideoById(curId, pos) : yt.cueVideoById(curId, pos); }
+  else { yt.seekTo(pos, true); room.music_playing ? yt.playVideo() : yt.pauseVideo(); }
+  setTimeout(() => { if (room && room.music_playing && ytOk && yt.getPlayerState() !== 1) $('#mgo').style.display = 'inline-block'; }, 2500);
+}
+const mrpc = (id, playing, pos) => sb.rpc('set_music', { p_code: room.code, p_id: id, p_playing: playing, p_pos: pos }).then(({ error }) => { if (error) toast('Errore musica: ' + error.message, 4000); load(); });
+function musicLoad() { const id = ytId($('#mu').value); if (!id) return toast('Link YouTube non valido', 4000); $('#mu').value = ''; mrpc(id, true, 0); }
+function musicToggle() { if (room && room.music_id) mrpc(room.music_id, !room.music_playing, Math.max(0, mpos())); }
+function musicGo() { if (!ytOk) return; yt.seekTo(Math.max(0, mpos()), true); yt.playVideo(); $('#mgo').style.display = 'none'; }
+function musicVol(v) { vol = +v; if (ytOk) yt.setVolume(vol); }
+function musicMute() { muted = !muted; if (ytOk) muted ? yt.mute() : yt.unMute(); $('#mmu').textContent = muted ? '🔇' : '🔊'; }
+setInterval(() => { if (ytOk && room && room.music_id && room.music_playing && curId === room.music_id && yt.getPlayerState() === 1 && Math.abs(yt.getCurrentTime() - mpos()) > 3) yt.seekTo(mpos(), true); }, 15000);
+
+/* ---------- sfondo scelto dall'admin (versione telefono / computer) ---------- */
+let bg = {};
+const mq = matchMedia('(max-width:700px)');
+function applyBg() { const u = mq.matches ? bg.bg_mobile : bg.bg_desktop; document.documentElement.style.background = u ? `linear-gradient(rgba(20,23,48,.55),rgba(20,23,48,.55)), url(${u}) center/cover no-repeat fixed #1b1f3b` : ''; }
+async function loadBg() { const { data } = await sb.from('site_settings').select(); bg = Object.fromEntries((data || []).map(x => [x.key, x.value])); applyBg(); }
+mq.addEventListener('change', applyBg);
+
 /* ---------- viste ---------- */
+const wordsHtml = () => String(room.phrase || '').split('|').map(w => `<span class="word">${esc(w)}</span>`).join('');
 const eligible = () => players.filter(p => p.id !== room.indiziato && (!room.tie_ids || room.tie_ids.includes(p.id)));
 const turnVotes = () => votes.filter(v => v.turn_id === room.turn_id);
 const left = () => Math.max(0, Math.round((Date.parse(room.deadline) - Date.now()) / 1000));
@@ -184,10 +248,10 @@ function render() {
   if (!room) {
     h = `<div class="hero"><h1>Lie Game</h1><div class="mut">Bugia o verità? Scoprilo dagli amici.</div></div>
     ${me.name ? `<div class="row"><span>Ciao <b>${esc(me.name)}</b></span><button class="s" onclick="me.name='';render()">Cambia nome</button></div>
-    <div class="card"><h2>Crea una stanza</h2><div class="mut">Scegli tu il codice di 5 caratteri</div><input id="cc" class="codein" maxlength="5" placeholder="ABC12" oninput="up(this)"><button onclick="create()">Crea stanza</button></div>
-    <div class="card"><h2>Entra in una stanza</h2><input id="cj" class="codein" maxlength="5" placeholder="CODICE" oninput="up(this)"><button class="s" onclick="join()">Entra</button></div>
-    <div class="card"><h2>Proponi una frase</h2><div class="mut">Deve essere una frase verosimile e possibile da giustificare</div>
-    <textarea id="pt" rows="3" maxlength="300" placeholder="Es. Una volta ho …"></textarea>
+    <div class="card"><h2>Crea una stanza</h2><div class="mut">Scegli tu il codice di 5 caratteri</div><input id="cc" class="codein" maxlength="5" value="CACCA" placeholder="ABC12" oninput="up(this)"><button onclick="create()">Crea stanza</button></div>
+    <div class="card"><h2>Entra in una stanza</h2><input id="cj" class="codein" maxlength="5" value="CACCA" placeholder="CODICE" oninput="up(this)"><button class="s" onclick="join()">Entra</button></div>
+    <div class="card"><h2>Proponi una parola</h2><div class="mut">Una parola o una breve espressione da usare nelle storie</div>
+    <input id="pt" maxlength="40" placeholder="Es. bicicletta">
     <select id="pc"><option value="n">Normale</option><option value="s">Spicy</option></select><button class="s" onclick="propose()">Invia proposta</button><div class="mut" id="pm"></div></div>${e}` :
     `<div class="modal"><div class="card pop"><h2>Benvenuto!</h2><div class="mut">Come ti chiami?</div><input id="nm" maxlength="20" placeholder="Il tuo nome" onkeydown="if(event.key==='Enter')setName()"><button onclick="setName()">Continua</button>${e}</div></div>`}`;
   } else {
@@ -198,12 +262,13 @@ function render() {
       body = `<div class="card"><div class="mut">Codice lobby (condividilo su Discord)</div><div class="code">${room.code}</div></div>
       <div class="card"><h2>Giocatori</h2>${players.map(p => `<div class="row"><span><i class="dot ${online.has(p.id) ? 'on' : ''}"></i>${esc(p.name)}</span><span class="mut">${p.id === room.host_id ? 'host' : ''}</span></div>`).join('')}</div>
       <div class="card"><h2>Impostazioni</h2>${host ? `
+        <div class="set">Parole per turno <input type="number" min="1" max="6" value="${S.words ?? 3}" onchange="setting('words',Math.min(6,Math.max(1,+this.value||3)))"></div>
         <div class="set">Timer turno (min) <input type="number" min="1" value="${S.turn_sec / 60}" onchange="setting('turn_sec',Math.max(1,+this.value)*60)"></div>
         <div class="set">Tempo max partita <input type="number" min="0" value="${Math.floor(S.max_min / 60)}" onchange="setting('max_min',(+this.value)*60+${S.max_min % 60})"> h
         <input type="number" min="0" max="59" value="${S.max_min % 60}" onchange="setting('max_min',${Math.floor(S.max_min / 60)}*60+(+this.value))"> min <span class="mut">(0 = nessun limite)</span></div>
         <label><input type="checkbox" ${S.n !== false ? 'checked' : ''} onchange="togglePhr('n',this)">Frasi normali</label><br>
         <label><input type="checkbox" ${S.s ? 'checked' : ''} onchange="togglePhr('s',this)">Frasi spicy</label>` :
-        `<div>Timer: ${S.turn_sec / 60} min · Limite partita: ${S.max_min ? Math.floor(S.max_min / 60) + 'h ' + S.max_min % 60 + 'm' : 'nessuno'}<br>Frasi normali: ${S.n !== false ? 'sì' : 'no'} · Frasi spicy: ${S.s ? 'sì' : 'no'}</div>`}</div>
+        `<div>Parole per turno: ${S.words ?? 3}<br>Timer: ${S.turn_sec / 60} min · Limite partita: ${S.max_min ? Math.floor(S.max_min / 60) + 'h ' + S.max_min % 60 + 'm' : 'nessuno'}<br>Frasi normali: ${S.n !== false ? 'sì' : 'no'} · Frasi spicy: ${S.s ? 'sì' : 'no'}</div>`}</div>
       ${host ? `<button onclick="startGame()" ${players.filter(p => online.has(p.id)).length < 2 ? 'disabled' : ''}>Inizia partita</button>` : '<div class="mut">Aspetta che l\'host inizi la partita…</div>'}${e}`;
     } else if (T) {
       const ind = room.indiziato === me.id, V = turnVotes(), el = eligible(), tie = room.tie_ids, over = gameLeft() <= 0;
@@ -214,7 +279,7 @@ function render() {
       if (ph === 'turn') {
         tu = left() <= 0; w3 = left() <= 30;
         body = `<div class="card">${tie ? '<div class="mut">Spareggio</div>' : ''}${ind
-          ? `<h2>Sei l'INDIZIATO</h2><div class="phrase">${esc(room.phrase)}</div><div class="mut">Racconta questa frase come bugia, oppure di' una cosa vera su di te. Gli altri possono farti domande.</div><button class="s" onclick="report()">Segnala frase</button>`
+          ? `<h2>Sei l'INDIZIATO</h2><div class="tut"><b>NON FARTI BECCARE!</b> raccontaci un tuo <b>VERO SEGRETO</b> oppure raccontaci una bugia usando queste parole qui sotto:</div><div class="words">${wordsHtml()}</div><div class="mut">Gli altri possono farti domande.</div><button class="s" onclick="report()">Segnala parole</button>`
           : `<h2>Ascolta bene ${esc(pname(room.indiziato))}</h2>`}
           <div class="timer" id="t">${fmt(left())}</div></div>
         <div class="card"><h2>Voti</h2>${canVote && !mine && w3 ? `<div class="warn">${left() <= 0 ? 'Tempo scaduto: vota subito!' : 'Attenzione: allo scadere del tempo devi aver già votato!'}</div>` : ''}${vl || '<div class="mut">Nessun votante</div>'}
@@ -227,7 +292,7 @@ function render() {
       } else {
         const lied = room.lied, ans = lied ? 'bugia' : 'verita';
         body = `<div class="card"><h2>${esc(pname(room.indiziato))} ha ${lied ? '<span class="b">mentito</span>' : '<span class="v">detto la verità</span>'}</h2>
-        <div class="phrase">${esc(room.phrase)}</div><button class="s" onclick="report()">Segnala frase</button></div>
+        <div class="words">${wordsHtml()}</div><button class="s" onclick="report()">Segnala parole</button></div>
         <div class="card">${el.filter(p => online.has(p.id) || V.some(v => v.voter === p.id)).map(p => { const v = (V.find(x => x.voter === p.id) || {}).vote; const ok = v === ans;
           return `<div class="row"><span>${esc(p.name)}</span><b class="${ok ? 'v' : 'b'}">${ok ? '+2' : '−1'}</b></div>`; }).join('')}</div>
         <div class="card"><h2>Punteggi</h2>${board()}</div>
@@ -258,7 +323,7 @@ setInterval(() => {
   if (left() <= 0 && !tu) { tu = true; render(); }
 }, 1000);
 
-render();
+render(); loadBg();
 if (me.code && me.name) enter(me.code);
 </script>
 </body>

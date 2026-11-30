@@ -31,9 +31,9 @@ const ADMIN_EMAIL = 'admin@test.local';
 const $ = s => document.querySelector(s), app = $('#app');
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const norm = s => String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-const PAGES = ['frasi', 'proposte', 'parole', 'segnalazioni'];
+const PAGES = ['frasi', 'proposte', 'parole', 'segnalazioni', 'aspetto'];
 let tab = PAGES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'frasi';
-let reports = [], phrases = [], pmap = {}, props = [], kws = [], rules = {};
+let reports = [], phrases = [], pmap = {}, props = [], kws = [], rules = {}, site = {};
 let q = '', fcat = 'all', fst = 'all', shown = 50, pst = 'attesa', rst = 'nuova', editR = null, editP = null, editQ = null;
 const go = k => { tab = k; location.hash = k; render(); };
 
@@ -58,9 +58,10 @@ async function fetchAll() { // 1000 righe per volta (limite Supabase)
 }
 async function load() {
   try {
-    const [r, pr, kw, ru] = await Promise.all([sb.from('reports').select().order('at', { ascending: false }), sb.from('proposals').select().order('at', { ascending: false }),
-      sb.from('keywords').select().order('word'), sb.from('rules').select()]);
-    for (const x of [r, pr, kw, ru]) if (x.error) throw x.error;
+    const [r, pr, kw, ru, ss] = await Promise.all([sb.from('reports').select().order('at', { ascending: false }), sb.from('proposals').select().order('at', { ascending: false }),
+      sb.from('keywords').select().order('word'), sb.from('rules').select(), sb.from('site_settings').select()]);
+    for (const x of [r, pr, kw, ru, ss]) if (x.error) throw x.error;
+    site = Object.fromEntries(ss.data.map(x => [x.key, x.value]));
     reports = r.data; props = pr.data; kws = kw.data; rules = Object.fromEntries(ru.data.map(x => [x.key, x.val]));
     phrases = await fetchAll(); pmap = Object.fromEntries(phrases.map(p => [p.id, p]));
   } catch (e) { app.innerHTML = `<div class="card err">Errore: ${esc(e.message)}</div><button class="s" onclick="logout()">Esci</button>`; return; }
@@ -80,7 +81,7 @@ async function savePhrase(id, rid) {
 }
 async function addPhrase() {
   const testo = $('#nt').value.trim(); if (!testo) return;
-  if (phrases.some(p => norm(p.testo) === norm(testo))) return alert('Questa frase esiste già');
+  if (phrases.some(p => norm(p.testo) === norm(testo))) return alert('Questa parola esiste già');
   await run(sb.from('phrases').insert({ testo, cat: $('#nc').value }));
 }
 async function importRows(rows) {
@@ -91,9 +92,11 @@ async function importRows(rows) {
 }
 async function importTxt(inp) {
   const f = inp.files[0]; if (!f) return; const cat = $('#ic').value;
-  const rows = (await f.text()).split(/\r?\n/).map(l => l.match(/^\s*\d+[.)]\s+(.+?)\s*$/)).filter(Boolean).map(m => ({ testo: m[1], cat }));
-  inp.value = ''; if (!rows.length) return alert('Nessuna frase trovata (formato: "1. testo")');
-  if (confirm(`Importare ${rows.length} frasi come ${cat === 'n' ? 'normali' : 'spicy'}?`)) importRows(rows);
+  const lines = (await f.text()).split(/\r?\n/);
+  let rows = lines.map(l => l.match(/^\s*\d+[.)]\s+(.+?)\s*$/)).filter(Boolean).map(m => ({ testo: m[1], cat }));
+  if (!rows.length) rows = lines.map(l => l.trim()).filter(l => l && !/^[=\-#]/.test(l)).map(testo => ({ testo, cat })); // senza numeri: una per riga
+  inp.value = ''; if (!rows.length) return alert('Nessuna parola trovata');
+  if (confirm(`Importare ${rows.length} parole come ${cat === 'n' ? 'normali' : 'spicy'}?`)) importRows(rows);
 }
 
 /* ---- proposte ---- */
@@ -143,16 +146,47 @@ async function saveRules() {
 const setStatus = (id, status) => run(sb.from('reports').update({ status }).eq('id', id));
 const delReport = id => confirm('Eliminare definitivamente questa segnalazione?') && run(sb.from('reports').delete().eq('id', id));
 
+/* ---- sfondo ---- */
+const loadImg = f => new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ko(new Error('immagine non valida')); i.src = URL.createObjectURL(f); });
+function toBlob(img, W, H) { // con H: ritaglia al centro a W×H; senza H: riduce a larghezza massima W
+  const c = document.createElement('canvas'), x = c.getContext('2d');
+  if (H) { c.width = W; c.height = H; const k = Math.max(W / img.width, H / img.height), vw = W / k, vh = H / k; x.drawImage(img, (img.width - vw) / 2, (img.height - vh) / 2, vw, vh, 0, 0, W, H); }
+  else { const k = Math.min(1, W / img.width); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); x.drawImage(img, 0, 0, c.width, c.height); }
+  return new Promise(r => c.toBlob(r, 'image/jpeg', 0.8));
+}
+const bgPath = u => u && u.split('/object/public/site/')[1];
+async function uploadBg() {
+  const f = $('#bgf').files[0], m = $('#bgm'); if (!f) return alert("Scegli prima un'immagine");
+  m.textContent = 'Carico…';
+  try {
+    const img = await loadImg(f), ts = Date.now(), up = {};
+    for (const [k, blob] of [['bg_mobile', await toBlob(img, 720, 1280)], ['bg_desktop', await toBlob(img, 1920)]]) {
+      const path = `${k}-${ts}.jpg`, { error } = await sb.storage.from('site').upload(path, blob, { contentType: 'image/jpeg', cacheControl: '31536000' });
+      if (error) throw error; up[k] = sb.storage.from('site').getPublicUrl(path).data.publicUrl;
+    }
+    const old = [bgPath(site.bg_mobile), bgPath(site.bg_desktop)].filter(Boolean);
+    const { error } = await sb.from('site_settings').upsert(Object.entries(up).map(([key, value]) => ({ key, value }))); if (error) throw error;
+    if (old.length) await sb.storage.from('site').remove(old);
+    load();
+  } catch (e) { m.textContent = 'Errore: ' + e.message; }
+}
+async function removeBg() {
+  if (!confirm('Rimuovere lo sfondo?')) return;
+  const old = [bgPath(site.bg_mobile), bgPath(site.bg_desktop)].filter(Boolean);
+  await sb.from('site_settings').delete().in('key', ['bg_mobile', 'bg_desktop']);
+  if (old.length) await sb.storage.from('site').remove(old); load();
+}
+
 /* ---- viste ---- */
 function render() {
   const pend = props.filter(p => p.status === 'attesa'), boc = props.filter(p => p.status === 'bocciata'), nrep = reports.filter(r => r.status === 'nuova').length;
-  const L = { frasi: `Frasi (${phrases.length})`, proposte: `Proposte (${pend.length})`, parole: 'Parole bloccanti', segnalazioni: `Segnalazioni (${nrep})` };
+  const L = { frasi: `Parole (${phrases.length})`, proposte: `Proposte (${pend.length})`, parole: 'Parole bloccanti', segnalazioni: `Segnalazioni (${nrep})`, aspetto: 'Sfondo' };
   const tabs = PAGES.map(k => `<button class="${tab === k ? '' : 's'}" onclick="go('${k}')">${L[k]}</button>`).join('');
   let body = '';
   if (tab === 'frasi') {
-    body = `<div class="card"><b>Nuova frase</b><textarea id="nt" rows="2" placeholder="Scrivi la frase…"></textarea>
+    body = `<div class="card"><b>Nuova parola</b><input id="nt" maxlength="40" placeholder="Scrivi la parola…" onkeydown="if(event.key==='Enter')addPhrase()">
       <div class="f"><select id="nc"><option value="n">Normale</option><option value="s">Spicy</option></select><button onclick="addPhrase()">Aggiungi</button></div></div>
-      <details><summary>Importa frasi da file</summary><div class="card"><div class="mut">File .txt con righe "1. frase", nella categoria:</div>
+      <details><summary>Importa parole da file</summary><div class="card"><div class="mut">File .txt con una parola per riga (anche numerata, "1. parola"), nella categoria:</div>
         <div class="f"><select id="ic"><option value="n">Normali</option><option value="s">Spicy</option></select><input type="file" accept=".txt" onchange="importTxt(this)"></div></div></details>
       <div class="card"><input id="qs" placeholder="Cerca per parole…" value="${esc(q)}" oninput="q=this.value;shown=50;renderList()">
       <div class="f"><select onchange="fcat=this.value;shown=50;renderList()">${[['all', 'Tutte le categorie'], ['n', 'Normali'], ['s', 'Spicy']].map(([v, l]) => `<option value="${v}" ${fcat === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
@@ -166,20 +200,25 @@ function render() {
   } else if (tab === 'parole') {
     const chips = k => kws.filter(w => w.kind === k).map(w => `<span class="chip">${esc(w.word)}<button class="s" onclick="delKw(${w.id})">×</button></span>`).join('') || '<span class="mut">nessuna</span>';
     body = `<div class="card"><b>Controlli automatici sulle proposte</b>
-      <div class="mut">Una frase fuori da questi limiti viene rifiutata subito. Le frasi senza senso (caratteri a caso, tasti premuti a caso, parole ripetute, troppe consonanti di fila) finiscono tra le bocciate.</div>
+      <div class="mut">Una proposta fuori da questi limiti viene rifiutata subito. Quelle senza senso (caratteri a caso, tasti premuti a caso, parole ripetute, troppe consonanti di fila) finiscono tra le bocciate.</div>
       <div class="f"><label class="mut">Caratteri minimi<input id="r1" type="number" min="1" value="${rules.min_len ?? 20}"></label>
       <label class="mut">Caratteri massimi<input id="r2" type="number" min="1" value="${rules.max_len ?? 250}"></label>
       <label class="mut">Parole minime<input id="r3" type="number" min="1" value="${rules.min_words ?? 4}"></label></div><button onclick="saveRules()">Salva limiti</button></div>
       <div class="card"><div class="mut">Parola intera, senza distinzione tra maiuscole e minuscole (gli accenti devono coincidere). Metti * in fondo per includere le varianti: drog* trova droga, droghe, drogato.</div>
       <div class="f"><input id="kw" placeholder="parola" onkeydown="if(event.key==='Enter')addKw()"><select id="kk"><option value="block">Boccia la frase</option><option value="spicy">Mette in spicy</option></select><button onclick="addKw()">Aggiungi</button></div></div>
       <div class="card"><b>Parole bloccanti</b><div>${chips('block')}</div></div><div class="card"><b>Parole che mettono in spicy</b><div>${chips('spicy')}</div></div>`;
+  } else if (tab === 'aspetto') {
+    body = `<div class="card"><b>Sfondo del sito</b><div class="mut">Scegli un'immagine (meglio se larga almeno 1920 px). Il sito crea da solo due versioni leggere, una per i telefoni e una per i computer, e mostra quella giusta a ogni giocatore.</div>
+      <input id="bgf" type="file" accept="image/*"><button onclick="uploadBg()">Carica sfondo</button>${site.bg_mobile || site.bg_desktop ? '<button class="r" onclick="removeBg()">Rimuovi sfondo</button>' : ''}<div class="err" id="bgm"></div></div>
+      ${site.bg_desktop ? `<div class="card"><div class="mut">Versione computer</div><img src="${esc(site.bg_desktop)}" style="max-width:100%;border-radius:8px"></div>` : ''}
+      ${site.bg_mobile ? `<div class="card"><div class="mut">Versione telefono</div><img src="${esc(site.bg_mobile)}" style="max-height:320px;max-width:100%;border-radius:8px"></div>` : ''}`;
   } else {
     body = `<div><button class="${rst === 'nuova' ? '' : 's'}" onclick="rst='nuova';render()">Nuove (${nrep})</button><button class="${rst === 'archiviata' ? '' : 's'}" onclick="rst='archiviata';render()">Archiviate (${reports.length - nrep})</button></div>` +
       (reports.filter(r => r.status === rst).map(r => {
         const p = pmap[r.phrase_id], cur = p ? p.testo : r.phrase, isEd = editR === r.id;
-        return `<div class="card"><div class="mut">Frase #${r.phrase_id} · segnalata da ${esc(r.by)} · ${new Date(r.at).toLocaleString('it-IT')}</div>
+        return `<div class="card"><div class="mut">${r.phrase_id != null ? 'Parola #' + r.phrase_id : 'Parole'} · segnalata da ${esc(r.by)} · ${new Date(r.at).toLocaleString('it-IT')}</div>
         ${isEd ? `<textarea id="tx" rows="4">${esc(cur)}</textarea><button onclick="savePhrase(${r.phrase_id},${r.id})">Salva e archivia</button><button class="s" onclick="editR=null;render()">Annulla</button>`
-        : `<div class="phrase">${esc(cur)}</div>${!p ? '<div class="b">Frase eliminata dal database</div>' : !p.active ? '<div class="b">DISATTIVATA</div>' : ''}`}
+        : `<div class="phrase">${esc(cur)}</div>${!p ? (r.phrase_id != null ? '<div class="b">Eliminata dal database</div>' : '') : !p.active ? '<div class="b">DISATTIVATA</div>' : ''}`}
         <div>Segnalazione: <i>${esc(r.note)}</i></div>
         ${isEd ? '' : `${p ? `<button onclick="editR=${r.id};render()">Modifica frase</button><button class="s" onclick="togglePhrase(${p.id})">${p.active ? 'Disattiva frase' : 'Riattiva frase'}</button>` : ''}
         <button class="s" onclick="setStatus(${r.id},'${rst === 'nuova' ? 'archiviata' : 'nuova'}')">${rst === 'nuova' ? 'Archivia' : 'Rimetti tra le nuove'}</button>
@@ -192,7 +231,7 @@ function render() {
 function renderList() {
   const words = norm(q).split(/\s+/).filter(Boolean);
   const res = phrases.filter(p => (fcat === 'all' || p.cat === fcat) && (fst === 'all' || (fst === 'on') === p.active) && words.every(w => norm(p.testo).includes(w)));
-  $('#list').innerHTML = `<div class="mut">${res.length} frasi trovate (${phrases.filter(p => p.active).length} attive su ${phrases.length})</div>` + res.slice(0, shown).map(p => {
+  $('#list').innerHTML = `<div class="mut">${res.length} parole trovate (${phrases.filter(p => p.active).length} attive su ${phrases.length})</div>` + res.slice(0, shown).map(p => {
     const isEd = editP === p.id;
     return `<div class="card"><div class="mut">#${p.id} <span class="tag ${p.cat}">${p.cat === 's' ? 'spicy' : 'normale'}</span> ${p.active ? '' : '<span class="b">DISATTIVATA</span>'}</div>
     ${isEd ? `<textarea id="tx" rows="3">${esc(p.testo)}</textarea><button onclick="savePhrase(${p.id},0)">Salva</button><button class="s" onclick="editP=null;renderList()">Annulla</button>`
